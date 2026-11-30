@@ -24,6 +24,7 @@ export type TableProps<R> = {
   rowKey: (r: R) => string;
   rowsArePeople?: boolean;
   defaultSort?: { key: string; dir: "asc" | "desc" };
+  presorted?: boolean; // the rows arrive in the order the page chose (for example most active first); keep it until a column is clicked
   empty?: ReactNode;
   loading?: boolean;
   minWidth?: number;
@@ -64,9 +65,9 @@ export function sortRows<R>(rows: R[], columns: Column<R>[], sort: Sort): R[] {
 const HIDE: Record<NonNullable<Column<unknown>["hideBelow"]>, string> = { sm: "hidden sm:table-cell", md: "hidden md:table-cell", lg: "hidden lg:table-cell" };
 
 // Replaces the hand-written tables. Sits inside a Card with padding="none". Under 640px each row becomes a small card.
-export function Table<R>({ caption, columns, rows, rowKey, rowsArePeople = false, defaultSort, empty, loading, minWidth = 640 }: TableProps<R>) {
+export function Table<R>({ caption, columns, rows, rowKey, rowsArePeople = false, defaultSort, presorted = false, empty, loading, minWidth = 640 }: TableProps<R>) {
   const sortable = useMemo(() => sortableKeys(columns, rowsArePeople), [columns, rowsArePeople]);
-  const [sort, setSort] = useState<Sort>(() => initialSort(columns, rowsArePeople, defaultSort));
+  const [sort, setSort] = useState<Sort>(() => (presorted ? null : initialSort(columns, rowsArePeople, defaultSort)));
   const sorted = useMemo(() => sortRows(rows, columns, sort), [rows, columns, sort]);
 
   if (loading) return <div className="p-4"><Skeleton variant="table" rows={5} /></div>;

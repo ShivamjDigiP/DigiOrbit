@@ -24,6 +24,7 @@ import {
   PersonRow,
   pctText,
   Select,
+  SegmentedControl,
   Skeleton,
   Sparkline,
   syncLabel,
@@ -85,13 +86,14 @@ export function OverviewScreen() {
   const { data, error, loading, reload } = useApi<Overview>(blocked ? null : `/api/cxo/overview?${periodQuery(period)}${role ? `&role=${role}` : ""}`);
   const sync = useSync(api, () => void reload());
   const [showAll, setShowAll] = useState(false);
+  const [order, setOrder] = useState<"active" | "az">("active");
 
   const worth = useMemo(() => groupFacts((data?.risks ?? []).map((r) => ({ personId: r.personId, name: r.name, text: r.message.startsWith(`${r.name}: `) ? r.message.slice(r.name.length + 2) : r.message }))), [data]);
 
   const header = (
     <PageHeader
       title="Team overview"
-      sub={role ? `${ROLE_LABEL[role]}s only. People are listed A to Z.` : "What the team has been doing. People are listed A to Z."}
+      sub={role ? `${ROLE_LABEL[role]}s only. People are listed by activity, or A to Z.` : "What the team has been doing. People are listed by activity, or A to Z."}
       right={
         blocked ? undefined : (
           <>
@@ -148,6 +150,12 @@ export function OverviewScreen() {
   const syncFailures = (sync.progress?.outcomes ?? []).filter((o) => !o.ok);
   const peopleWithPrs = data.cards.filter((c) => c.metrics.current.prsMerged > 0).length;
   const unmatched = data.unlinked.filter((u) => u.commits + u.prs > 0).length;
+
+  // "Most active" counts what was done in the period: tasks finished + commits + pull requests merged. Ties keep A to Z.
+  const byActivity = (cs: CardRow[]) => {
+    const n = (c: CardRow) => c.metrics.current.completed + c.metrics.current.commits + c.metrics.current.prsMerged;
+    return [...cs].sort((a, b) => n(b) - n(a) || a.person.name.localeCompare(b.person.name));
+  };
 
   const columns: Column<CardRow>[] = [
     {
@@ -245,7 +253,7 @@ export function OverviewScreen() {
               {canManage ? (
                 <Tile label="Not matched" value={unmatched} sub={unmatched === 1 ? "GitHub account without a person" : "GitHub accounts without a person"} href="/people" />
               ) : (
-                <Tile label="People" value={t.people} sub="you can see, A to Z" />
+                <Tile label="People" value={t.people} sub="you can see" />
               )}
             </div>
           </Card>
@@ -278,11 +286,18 @@ export function OverviewScreen() {
           </Card>
         </div>
 
-        <Card title="People" hint={`${t.people} · A to Z`} padding="none">
+        <Card
+          title="People"
+          hint={`${t.people} · ${order === "active" ? "most active first" : "A to Z"}`}
+          padding="none"
+          actions={<SegmentedControl label="Order people" value={order} onChange={setOrder} options={[{ value: "active", label: "Most active" }, { value: "az", label: "A to Z" }]} />}
+        >
           <Table
-            caption="People, A to Z"
+            key={order}
+            caption={order === "active" ? "People, most active first" : "People, A to Z"}
             columns={columns}
-            rows={data.cards}
+            presorted={order === "active"}
+            rows={order === "active" ? byActivity(data.cards) : data.cards}
             rowKey={(c) => c.person.id}
             rowsArePeople
             minWidth={760}

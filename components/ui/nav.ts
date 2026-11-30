@@ -17,7 +17,9 @@ export function navItems(me: Pick<Me, "access" | "personId"> | null): NavItem[] 
     { href: "/recognition", label: "Recognition", icon: "done" },
     { href: "/kudos", label: "Kudos", icon: "bell" },
   ];
-  if (me && !seesTeamClient(me)) return [...mine, ...everyone, work];
+  // Connections: your own calendars and tools, for everyone.
+  const connections: NavItem = { href: "/connections", label: "Connections", icon: "integrations" };
+  if (me && !seesTeamClient(me)) return [...mine, ...everyone, connections, work];
   const team: NavItem[] = [
     { href: "/overview", label: "Overview", icon: "overview", exact: true },
     { href: "/projects", label: "Projects", icon: "projects" },
@@ -31,7 +33,7 @@ export function navItems(me: Pick<Me, "access" | "personId"> | null): NavItem[] 
     { href: "/integrations", label: "Integrations", icon: "integrations" },
   ];
   const admin: NavItem[] = canManageOrgClient(me) ? [{ href: isOrgAdminClient(me) ? "/admin" : "/admin/roles", label: "Admin", icon: "admin", group: "admin" }] : [];
-  return [...team, work, ...admin];
+  return [...team, connections, work, ...admin];
 }
 
 export const isActive = (item: NavItem, path: string) => (item.exact ? path === item.href : path === item.href || path.startsWith(`${item.href}/`));

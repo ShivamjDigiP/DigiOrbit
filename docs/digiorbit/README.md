@@ -194,6 +194,7 @@ Estimates are rough and assume one developer working with Claude. Each stage shi
 - **This track must finish before Stage 4**, because every new tool writes into the event model.
 
 ### Stage 4: More integrations (about 6–8 weeks)
+> **Status 2026-11-30: built without external keys, 861 tests green.** Calendar (secret-iCal import, SSRF-safe, recurrence, tagged client meetings, no titles/names/e-mails stored by default), a connector framework (registry, health, OAuth helper, unlink purges data) and env-gated adapters for Google Calendar, Outlook/Teams, Slack (/kudos and reactions through the kudos limits, signed requests) and Figma, plus the /connections wizard and /admin/connectors. The adapters were written from provider docs and tested with fixtures only: each needs its OAuth app registered and its env keys set (GOOGLE_CAL_*, SLACK_*, FIGMA_*, MS_*), then a live check. Not done: Google verification for client accounts, per-person usual hours, a screen for the internal-domain setting.
 1. **Google Calendar and Meet:**
    - **DigiProdigy calendars** use an **Internal** OAuth app registered in DigiProdigy's Google Workspace. Only company accounts can use it, so it needs **no Google verification**. Each person connects their own calendar.
    - **Client calendars** follow D14, in three steps:

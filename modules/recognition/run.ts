@@ -7,6 +7,7 @@ import type { AccessCtx } from "@/modules/identity/access";
 import { enqueue, registerHandler, type Job } from "@/modules/jobs";
 import { listRoleTemplates } from "@/modules/people/templates";
 import { DEFAULT_HOURS, detectPerson, type WorkHours, type WorkloadCandidate } from "./detectors";
+import { addMeetingDetections, meetingRulesApply } from "./detectors-meetings";
 import { polishDraft } from "./draft";
 import { createHighlight, highlightExists, managerOf, runEscalations } from "./highlights";
 import { RULE_KEYS, type Evidence, type PersonRef, type RunSummary, type WorkloadNote } from "./types";
@@ -32,9 +33,10 @@ export async function runDetectors(workspaceId: string, opts: RunOpts = {}): Pro
   for (const p of ds.people) {
     if (opts.personIds && !opts.personIds.has(p.id)) continue;
     const rules = templates.get(p.role ?? "developer") ?? new Set<string>(RULE_KEYS); // no role set yet: treated as a developer
-    if (!rules.size) continue;
+    if (!rules.size && !meetingRulesApply(p.role, rules)) continue;
     summary.people++;
     const found = detectPerson(ds, p.id, now, days, { rules, hours: opts.hours ?? orgHours(), projects });
+    addMeetingDetections(found, workspaceId, p, rules, now, days, opts.hours ?? orgHours());
     for (const c of found.candidates) {
       if (highlightExists(workspaceId, p.id, c.dedupeKey)) {
         summary.alreadyHad++; // no AI call for something already filed

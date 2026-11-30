@@ -2,7 +2,9 @@ import { reportError } from "@/lib/observability";
 import { recoverExpired, runOne } from "./index";
 import { scheduleDueSyncs } from "./sync";
 import { scheduleRecognition } from "@/modules/recognition/run"; // importing it also registers the nightly "recognition.detect" job
+import { scheduleCalendarSyncs } from "@/modules/calendar/sync"; // importing it also registers the "calendar.sync" job
 import { registerDigestJobs, scheduleDigestJobs } from "@/modules/digests";
+import { scheduleConnectorSyncs } from "@/modules/connectors/sync"; // importing it also registers the "connector.sync" job
 
 registerDigestJobs();
 
@@ -24,6 +26,8 @@ export async function tick(w: { busy: boolean; lastSchedule: number }, opts: { s
       scheduleDueSyncs(now);
       scheduleRecognition(now);
       scheduleDigestJobs(now);
+      scheduleConnectorSyncs(now);
+      scheduleCalendarSyncs(now);
     }
     for (let n = 0; n < (opts.maxJobs ?? 20); n++) if (!(await runOne())) break;
   } catch (e) {

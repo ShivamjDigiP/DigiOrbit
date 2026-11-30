@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -10,12 +11,17 @@ import { useApi } from "@/components/cxo/api";
 import { ErrorBox } from "@/components/cxo/ui";
 import { downloadFile } from "@/components/kudos/download";
 import type { whatWeCollect } from "@/modules/privacy";
+import type { ConnectorItem } from "@/modules/connectors/service";
+import type { CalendarSettings } from "@/modules/calendar/store";
+import { healthLabel, healthTone } from "@/components/connections/logic";
 
 type Collect = ReturnType<typeof whatWeCollect>;
 
 // What DigiOrbit collects, in plain words, and a button to download everything stored about you.
 export function PrivacyScreen() {
   const { data, error, reload } = useApi<Collect>("/api/cxo/me/data?view=collect");
+  const conns = useApi<{ items: ConnectorItem[] }>("/api/connectors");
+  const cal = useApi<CalendarSettings>("/api/calendar/settings");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
 
@@ -61,6 +67,32 @@ export function PrivacyScreen() {
                 ))}
               </ul>
             </Card>
+
+            {conns.data && conns.data.items.length > 0 && (
+              <Card title="Calendars and other connected apps" hint={<Link href="/connections" className="ui-focus text-accent underline-offset-2 hover:underline">Manage connections</Link>}>
+                {cal.data && (
+                  <p className="mb-4 max-w-2xl text-body" data-titles={cal.data.storeTitles ? "on" : "off"}>
+                    {cal.data.storeTitles
+                      ? "Your org has turned on storing meeting titles. Titles of meetings synced from your calendar are kept with the meeting. An org admin can turn this off, which deletes them."
+                      : "Meeting titles are not stored. Only the time, length, number of people, company domains and client tag of a meeting are kept."}
+                  </p>
+                )}
+                <ul className="grid gap-4 md:grid-cols-2">
+                  {conns.data.items.map((c) => (
+                    <li key={c.id} className="min-w-0 rounded-control bg-surface-2 p-4">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-lead font-medium">{c.label}</h3>
+                        <Pill tone={healthTone(c.health.state)}>{healthLabel(c.health.state)}</Pill>
+                      </div>
+                      <p className="mt-3 text-label font-medium uppercase tracking-[var(--tracking-label)] text-fg-muted">We store</p>
+                      <ul className="mt-1 list-disc space-y-1 pl-5 text-body">{c.stores.map((t) => <li key={t}>{t}</li>)}</ul>
+                      <p className="mt-3 text-label font-medium uppercase tracking-[var(--tracking-label)] text-fg-muted">We do not store</p>
+                      <ul className="mt-1 list-disc space-y-1 pl-5 text-body text-fg-muted">{c.neverStores.map((t) => <li key={t}>{t}</li>)}</ul>
+                    </li>
+                  ))}
+                </ul>
+              </Card>
+            )}
 
             <Card title="What you add in DigiOrbit">
               <ul className="grid gap-3 md:grid-cols-3">

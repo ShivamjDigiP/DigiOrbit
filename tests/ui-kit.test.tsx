@@ -162,7 +162,7 @@ describe("period in the URL", () => {
 
 describe("rail", () => {
   it("plain employees see their own page, Recognition, Kudos and My work", () => {
-    expect(navItems({ access: ["employee"], personId: "p1" }).map((i) => i.label)).toEqual(["My page", "Recognition", "Kudos", "My work"]);
+    expect(navItems({ access: ["employee"], personId: "p1" }).map((i) => i.label)).toEqual(["My page", "Recognition", "Kudos", "Connections", "My work"]);
   });
   it("managers see team screens but not Admin", () => {
     const labels = navItems({ access: ["employee", "manager"], personId: "p1" }).map((i) => i.label);
@@ -186,7 +186,7 @@ describe("rail", () => {
     expect(items.filter((i) => isActive(i, "/overview")).map((i) => i.label)).toEqual(["Overview"]);
     const { primary, more } = bottomNavSplit(items);
     expect(primary).toHaveLength(4);
-    expect(more.map((i) => i.label)).toEqual(["Repositories", "Recognition", "Kudos", "Nominations", "HR", "Integrations", "My work", "Admin"]);
+    expect(more.map((i) => i.label)).toEqual(["Repositories", "Recognition", "Kudos", "Nominations", "HR", "Integrations", "Connections", "My work", "Admin"]);
   });
   it("every rail link and the org menu's links open a page that exists", () => {
     // every page route in app/, with (group) folders dropped and [param] folders matching any one segment

@@ -7,6 +7,8 @@ import { JOBS_MIGRATIONS } from "@/modules/jobs/migrations";
 import { AI_MIGRATIONS } from "@/modules/ai/migrations";
 import { RECOGNITION_MIGRATIONS } from "@/modules/recognition/migrations";
 import { KUDOS_MIGRATIONS } from "@/modules/kudos/migrations";
+import { CALENDAR_MIGRATIONS } from "@/modules/calendar/migrations";
+import { CONNECTORS_MIGRATIONS } from "@/modules/connectors/migrations";
 
 export type Migration = { id: number; name: string; sql: string };
 
@@ -368,5 +370,5 @@ CREATE UNIQUE INDEX jobs_dedupe ON jobs(dedupe_key) WHERE dedupe_key IS NOT NULL
   },
 ];
 
-export const MIGRATIONS: Migration[] = [...CORE, ...SIGNALS_MIGRATIONS, ...IDENTITY_MIGRATIONS, ...STORE_MIGRATIONS, ...JOBS_MIGRATIONS, ...AI_MIGRATIONS, ...RECOGNITION_MIGRATIONS, ...KUDOS_MIGRATIONS].sort((a, b) => a.id - b.id);
+export const MIGRATIONS: Migration[] = [...CORE, ...SIGNALS_MIGRATIONS, ...IDENTITY_MIGRATIONS, ...STORE_MIGRATIONS, ...JOBS_MIGRATIONS, ...AI_MIGRATIONS, ...RECOGNITION_MIGRATIONS, ...KUDOS_MIGRATIONS, ...CALENDAR_MIGRATIONS, ...CONNECTORS_MIGRATIONS].sort((a, b) => a.id - b.id);
 

@@ -1,13 +1,14 @@
 // Shared types for recognition: highlights (AI-spotted, a human confirms), wins (self-logged) and private workload notes.
 // Response types for /api/recognition/* live here so screens and tests import exactly what the routes return.
 
-export const RULE_KEYS = ["off_hours_fix", "cross_team_review", "review_load", "unblocked_someone"] as const;
+export const RULE_KEYS = ["off_hours_fix", "cross_team_review", "review_load", "unblocked_someone", "client_call_outside_hours"] as const;
 export type RuleKey = (typeof RULE_KEYS)[number];
 export const RULE_LABEL: Record<RuleKey, string> = {
   off_hours_fix: "Fix outside usual hours",
   cross_team_review: "Reviews in other teams' repositories",
   review_load: "Review load above their own usual",
   unblocked_someone: "Unblocked a teammate",
+  client_call_outside_hours: "Client call outside usual hours",
 };
 
 export type HighlightStatus = "pending" | "confirmed" | "dismissed" | "snoozed";

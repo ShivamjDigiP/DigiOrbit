@@ -10,6 +10,7 @@ import { assertCanViewPerson } from "@/modules/identity/policy";
 import type { AccessCtx } from "@/modules/identity/access";
 import { listRoleTemplates, signalLabelFor, SIGNALS, type SectionKey, type SignalKey } from "@/modules/people/templates";
 import { devSignals } from "./dev";
+import { clientMeetingsFact, meetingFacts, meetingsApply, type MeetingFacts } from "./facts-meetings";
 
 // The facts behind a person page, as ONE contract. Every fact is a plain count of real work with its evidence, never a
 // score. The numbers are produced by the same functions the person page uses (personWork, devSignals, analyzeTeam), so
@@ -40,6 +41,7 @@ export type PersonFacts = {
   thinData: boolean; // true = the tools say little about this role: wins and kudos tell the story
   logYourWinsHint: boolean; // true = suggest "log your wins" (BDE, HR, or nothing collected from the tools yet)
   syncedAt: number | null; // the most recent sync of any source behind these facts
+  meetings?: MeetingFacts | null; // calendar figures, only for roles that carry them (BDE, client success, manager); null = no calendar synced yet
 };
 
 export class NotFound extends Error {
@@ -189,7 +191,7 @@ export function getPersonFacts(ctx: AccessCtx, personId: string, period: Period,
       case "code.reviews":
         return { ...base, value: noCode || !dev.reviewsGiven ? null : dev.reviewsGiven.reviews, unit: "reviews", howCounted: "Reviews submitted on other people's pull requests in the period.", evidence: (dev.reviewsGiven?.evidence ?? []).map((r) => ({ label: r.title, url: r.url })), exclusions: [], syncedAt: times.code };
       case "meetings.client":
-        return { ...base, value: null, unit: "meetings", howCounted: "Client meetings from a connected calendar. Only that a meeting happened is kept, never what was said.", syncedAt: null };
+        return { ...base, ...clientMeetingsFact(ws, personId, from, period.now) };
       case "design.versions":
         return { ...base, value: null, unit: "versions", howCounted: "Versions saved in connected design files. Only the version list is read, never the design contents.", syncedAt: null };
       case "wins.logged": {
@@ -219,5 +221,6 @@ export function getPersonFacts(ctx: AccessCtx, personId: string, period: Period,
     thinData: thin || toolsSayLittle,
     logYourWinsHint: thin || toolsSayLittle,
     syncedAt: syncedAt.length ? Math.max(...syncedAt) : null,
+    ...(meetingsApply(role, keys) ? { meetings: meetingFacts(ws, personId, from, period.now) } : {}),
   };
 }

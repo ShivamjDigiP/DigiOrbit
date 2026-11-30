@@ -128,7 +128,14 @@ export function recoverExpired(now = Date.now()): number {
 }
 
 // Runs one job end to end: claim, call its handler (renewing the lease while it runs), record the outcome and audit it.
-export async function runOne(opts: { now?: () => number; id?: string; leaseMs?: number } = {}): Promise<Job | null> {
+// One handler never holds the (single, in-process) worker for longer than this: a hung download or a stuck call ends the
+// attempt as a failure that is retried or recorded, and the queue moves on. JOB_TIMEOUT_MINUTES overrides it.
+const jobTimeoutMs = () => {
+  const n = Number(process.env.JOB_TIMEOUT_MINUTES);
+  return (Number.isFinite(n) && n > 0 ? n : 10) * 60_000;
+};
+
+export async function runOne(opts: { now?: () => number; id?: string; leaseMs?: number; timeoutMs?: number } = {}): Promise<Job | null> {
   const clock = opts.now ?? Date.now;
   const leaseMs = opts.leaseMs ?? LEASE_MS;
   recoverExpired(clock());
@@ -144,7 +151,12 @@ export async function runOne(opts: { now?: () => number; id?: string; leaseMs?: 
       db().prepare("UPDATE jobs SET max_attempts = attempts WHERE id = ?").run(job.id); // retrying will not help
       status = fail(job.id, error, clock());
     } else {
-      const result = await fn(job);
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const limit = new Promise<never>((_, rej) => {
+        timer = setTimeout(() => rej(new Error("The job took too long and was stopped.")), opts.timeoutMs ?? jobTimeoutMs());
+        timer.unref?.();
+      });
+      const result = await Promise.race([fn(job), limit]).finally(() => clearTimeout(timer));
       complete(job.id, result, clock());
       status = "done";
     }

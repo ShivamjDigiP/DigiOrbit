@@ -8,6 +8,7 @@ const PUBLIC = [
   /^\/invite\//, // invite links are opened before the person has an account
   /^\/api\/platform\/(login|signup|logout|me|google|invite)(\/|$)/,
   /^\/api\/health$/, // uptime monitors cannot sign in
+  /^\/api\/connectors\/slack\/(commands|events)$/, // Slack calls these; each request is proven by Slack's signature, not a session
   /^\/api\/cron\//, // the scheduler cannot sign in; these routes check a secret instead
   /^\/manifest\.webmanifest$/,
   /^\/sw\.js$/,

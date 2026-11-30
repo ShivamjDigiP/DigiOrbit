@@ -58,7 +58,7 @@ export async function buildDigest(opts: { name: string; tz: string; now?: Date }
   return {
     title: `${hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Hello"}, ${first}`,
     body,
-    url: "/?tab=me",
+    url: "/me?tab=me",
     tag: "daily-digest", // a newer digest replaces yesterday's instead of piling up
     counts: { overdue, dueToday, dueSoon, open: tasks.length },
   };

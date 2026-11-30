@@ -75,7 +75,7 @@ describe("what the digest says", () => {
     expect(d.title).toBe("Good morning, Asha");
     expect(d.body).toContain("1 overdue · 1 due today · 1 due this week");
     expect(d.body).toContain("Most urgent: Fix payment bug");
-    expect(d.url).toBe("/?tab=me");
+    expect(d.url).toBe("/me?tab=me");
   });
   it("says so when nothing is due, and when there are no tasks", async () => {
     fakeClickUp([task("Later", "2026-12-01T10:00:00Z")]);

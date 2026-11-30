@@ -58,7 +58,7 @@ describe("health check", () => {
     const { checkHealth } = await import("../lib/healthcheck");
     const h = await checkHealth();
     expect(h.status).toBe("degraded");
-    expect(h.storage.note).toMatch(/No Redis/);
+    expect(h.storage.note).toMatch(/No lasting storage/);
   });
   it("is down when storage fails", async () => {
     vi.doMock("../lib/kv", () => ({ kv: () => ({ kind: "redis", set: async () => { throw new Error("Storage error: WRONGPASS"); }, get: async () => null, del: async () => {} }) }));

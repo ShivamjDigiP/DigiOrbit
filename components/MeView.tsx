@@ -142,7 +142,7 @@ export function MeView({
           value={impact.completed}
           sub={`vs ${impact.completedPrev} in the previous ${data.days} days`}
           accent="var(--teal)"
-          badge={delta === 0 ? null : { text: `${delta > 0 ? "+" : ""}${delta}`, good: delta > 0 }}
+          badge={delta === 0 ? null : { text: `${delta > 0 ? "+" : ""}${delta}` }}
         />
         <Kpi
           label="In review"
@@ -186,7 +186,7 @@ export function MeView({
 
       <div className="grid grid-cols-1 gap-3 sm:gap-5 lg:grid-cols-5">
         {/* where my work stands */}
-        <Section title="Where my work stands" hint={`${totals.completionRate}% of all my tasks are done`} className="lg:col-span-3">
+        <Section title="Where my work stands" hint={`${totals.completionRate}% of all my tasks are done`} className="lg:col-span-5">
           <StageBar backlog={stages.backlog} inProgress={stages.inProgress} done={stages.done} />
           {data.openByStatus.length > 0 && (
             <div className="mt-6 grid gap-6 sm:grid-cols-2">
@@ -199,7 +199,7 @@ export function MeView({
                 <ul className="space-y-3 text-sm">
                   <li className="flex justify-between">
                     <span className="text-[var(--muted)]">On-time rate</span>
-                    <b className="font-medium" style={{ color: impact.onTimeRate === null ? undefined : impact.onTimeRate >= 80 ? "var(--teal)" : "var(--amber)" }}>
+                    <b className="font-medium">
                       {impact.onTimeRate === null ? "Not enough dated tasks" : `${impact.onTimeRate}%`}
                     </b>
                   </li>
@@ -207,37 +207,9 @@ export function MeView({
                     <span className="text-[var(--muted)]">Typical time to finish</span>
                     <b className="font-medium">{impact.medianCycleDays === null ? "–" : `${impact.medianCycleDays} days`}</b>
                   </li>
-                  <li className="flex justify-between">
-                    <span className="text-[var(--muted)]">Completion streak</span>
-                    <b className="font-medium">
-                      {data.streak.current} day{data.streak.current === 1 ? "" : "s"} <span className="text-xs font-normal text-[var(--muted)]">(best {data.streak.best})</span>
-                    </b>
-                  </li>
                 </ul>
               </div>
             </div>
-          )}
-        </Section>
-
-        <Section title="My backlog" hint={`${stages.backlog} item${stages.backlog === 1 ? "" : "s"}`} className="lg:col-span-2">
-          {data.backlog.length === 0 ? (
-            <p className="text-sm text-[var(--muted)]">Nothing waiting in your backlog. Nice.</p>
-          ) : (
-            <ul className="space-y-3">
-              {data.backlog.map((t) => (
-                <li key={t.id} className="flex items-start gap-3 text-sm">
-                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: PRIORITY_COLOR[t.priority ?? ""] ?? "var(--muted)" }} title={t.priority ?? "no priority"} />
-                  <span className="min-w-0 flex-1">
-                    <a href={t.url} target="_blank" rel="noreferrer" className="block truncate hover:underline">
-                      {t.name}
-                    </a>
-                    <span className="block truncate text-xs text-[var(--muted)]">
-                      {t.path} / {t.list} · waiting {t.ageDays}d
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
           )}
         </Section>
       </div>
@@ -288,6 +260,31 @@ export function MeView({
             <p className="text-sm leading-relaxed text-[var(--muted)]">
               No tracked time in this period. Start a timer on a task in ClickUp and your hours will show up here, by day and by project.
             </p>
+          )}
+        </Section>
+      </div>
+
+      {/* lists come last, after the stat cards and charts */}
+      <div className="grid grid-cols-1 gap-3 sm:gap-5 lg:grid-cols-5">
+        <Section title="My backlog" hint={`${stages.backlog} item${stages.backlog === 1 ? "" : "s"}`} className="lg:col-span-5">
+          {data.backlog.length === 0 ? (
+            <p className="text-sm text-[var(--muted)]">Nothing waiting in your backlog. Nice.</p>
+          ) : (
+            <ul className="grid gap-x-8 gap-y-3 sm:grid-cols-2">
+              {data.backlog.map((t) => (
+                <li key={t.id} className="flex items-start gap-3 text-sm">
+                  <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: PRIORITY_COLOR[t.priority ?? ""] ?? "var(--muted)" }} title={t.priority ?? "no priority"} />
+                  <span className="min-w-0 flex-1">
+                    <a href={t.url} target="_blank" rel="noreferrer" className="block truncate hover:underline">
+                      {t.name}
+                    </a>
+                    <span className="block truncate text-xs text-[var(--muted)]">
+                      {t.path} / {t.list} · waiting {t.ageDays}d
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
           )}
         </Section>
       </div>

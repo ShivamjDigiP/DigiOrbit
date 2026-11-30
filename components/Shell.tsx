@@ -2,6 +2,7 @@
 import { BRAND } from "@/lib/brand";
 
 import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { AnimatePresence, motion } from "motion/react";
 import { Orb } from "./Orb";
 import { PulseView } from "./PulseView";
@@ -53,7 +54,7 @@ export function Shell() {
       .catch((e) => setProjectsError(e.message));
   }, []);
 
-  // A tapped notification opens the app straight on a tab, e.g. /?tab=me
+  // A tapped notification opens the app straight on a tab, e.g. /me?tab=me
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab");
     if (!t || !TABS.some((x) => x.id === t)) return;
@@ -82,7 +83,7 @@ export function Shell() {
   };
   useEffect(() => {
     const onPop = () => {
-      if (window.location.pathname === "/") {
+      if (window.location.pathname === "/me") {
         pushed.current = false;
         setSelected(null);
       }
@@ -119,7 +120,7 @@ export function Shell() {
       >
         <div className="flex min-w-0 items-center gap-3">
           <Orb size={32} thinking={chat.busy} pulseKey={chat.pulseKey} />
-          <span className="truncate text-sm font-medium max-[420px]:hidden md:max-lg:hidden">{BRAND.name}</span>
+          <Link href="/" className="truncate text-sm font-medium hover:underline max-[420px]:hidden md:max-lg:hidden" title="Back to the team workspace">{BRAND.name}</Link>
         </div>
 
         <nav className="glass hidden gap-1 rounded-full p-1 text-sm md:flex" aria-label="Sections">

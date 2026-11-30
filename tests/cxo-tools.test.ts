@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { nc, npr } from "./helpers";
+import { JUDGING } from "./judging";
 
 const NOW = Date.UTC(2026, 9, 26, 12);
 const DAY = 86_400_000;
@@ -24,7 +25,7 @@ async function setup() {
   const a = gh("aria-gh", "aria@acme.com");
   const b = gh("ben-gh", "ben@acme.com");
   sync.saveBatch("w1", {
-    people: [aria, ben], tasks, notes: [],
+    people: [aria, ben], tasks, notes: [], partial: [],
     prs: [
       npr({ repo: "acme/shop-web", number: 1, author: a, openedAt: NOW - 4 * DAY, mergedAt: NOW - 3 * DAY, filesChanged: 2, changelogItems: 1 }), // small, approved first time
       npr({ repo: "acme/shop-api", number: 2, author: b, openedAt: NOW - 6 * DAY, mergedAt: NOW - 4 * DAY, filesChanged: 30, changelogItems: 9, reviewRounds: 2 }), // large, needed two rounds
@@ -46,7 +47,7 @@ describe("CXO chat tools", () => {
   it("every tool is read-only and the full set is available", async () => {
     const { tools } = await setup();
     expect(tools.every((t) => t.kind === "read")).toBe(true);
-    expect(tools.map((t) => t.name).sort()).toEqual(["compare_people", "find_unlinked_accounts", "forecast_tasks", "get_person_report", "get_project_report", "get_repo_activity", "get_team_overview", "list_projects"]);
+    expect(tools.map((t) => t.name).sort()).toEqual(["find_unlinked_accounts", "forecast_tasks", "get_person_report", "get_project_report", "get_repo_activity", "get_team_overview", "list_projects"]);
   });
 
   it("project report splits a person's work into frontend and backend with exact numbers", async () => {
@@ -60,7 +61,8 @@ describe("CXO chat tools", () => {
     const ben = r.contributors.find((c: any) => c.name === "Ben Carter");
     expect(ben.byLayer.frontend).toBeUndefined(); // Ben never touched the frontend repo
     expect(ben.byLayer.backend).toEqual({ commits: 1, mergeCommits: 0, prsMerged: 1, prsOpen: 0 }); // his other commit only merges a branch, so it is left out
-    expect(ben.sharePercent).toBe(25);
+    expect(r.contributors.map((c: any) => c.name)).toEqual(["Aria Shah", "Ben Carter"]); // everyone, A to Z: never ranked
+    expect(ben).not.toHaveProperty("sharePercent"); // no "share of the project" figure that sets people against each other
     expect(r.taskLists).toEqual([{ tool: "clickup", list: "Shop Sprint", done: expect.any(Number), open: 0 }]); // which tool the tasks came from
     expect(JSON.stringify(r)).not.toMatch(/lines/i); // lines of code never reach the assistant
   });
@@ -87,7 +89,6 @@ describe("CXO chat tools", () => {
     const { run } = await setup();
     await expect(run("get_person_report", { person: "Zed" })).rejects.toThrow(/Aria Shah, Ben Carter/);
     await expect(run("get_project_report", { project: "Nope" })).rejects.toThrow(/Projects: Shop/);
-    await expect(run("compare_people", { people: ["Aria"] })).rejects.toThrow(/at least two/);
   });
 
   it("flags an account that is not credited to anyone, so missing commits are explained", async () => {
@@ -109,5 +110,16 @@ describe("CXO chat tools", () => {
     const f = await run("forecast_tasks", { person: "Aria", tasks: 6 });
     expect(f.likelyDone <= f.safeDone).toBe(true);
     expect(f.tasks).toBe(6);
+  });
+
+  it("no tool output scores, ranks or rates anyone, and no chart puts people side by side", async () => {
+    // every key and every text value the assistant reads, from every tool, for a person, a project and the team
+    const { tools, charts } = await setup();
+    const outputs: unknown[] = [];
+    for (const t of tools) outputs.push(await t.run({ person: "Aria", project: "Shop", tasks: 5, days: 30 }).catch((e: Error) => e.message));
+    const text = JSON.stringify(outputs);
+    expect(text.match(JUDGING)).toBeNull();
+    const names = ["Aria Shah", "Ben Carter", "Aria", "Ben"];
+    expect(charts.filter((c) => c.data.some((d) => names.includes(String(d.label))))).toEqual([]); // charts show the team, a repo or a layer, never people compared
   });
 });

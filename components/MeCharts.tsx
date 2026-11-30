@@ -2,6 +2,7 @@
 
 import { useEffect } from "react";
 import { animate, motion, useMotionValue, useTransform } from "motion/react";
+import { Icon, type IconName } from "./cxo/icons";
 
 // Numbers count up from zero when they appear
 export function CountUp({ value, decimals = 0 }: { value: number; decimals?: number }) {
@@ -23,6 +24,7 @@ export function Kpi({
   accent = "var(--fg)",
   badge,
   hint,
+  icon,
 }: {
   label: string;
   value: number | null;
@@ -30,11 +32,17 @@ export function Kpi({
   suffix?: string;
   sub?: string;
   accent?: string;
-  badge?: { text: string; good: boolean } | null;
+  badge?: { text: string } | null; // a plain change versus the period before: neutral colour, never "good" or "bad"
   hint?: string;
+  icon?: IconName; // optional: a small tile in the card's colour (used on the person screen)
 }) {
   return (
-    <motion.div className="glass p-3 sm:p-4" initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} title={hint}>
+    <motion.div className="glass p-3 sm:p-4" style={icon ? { backgroundImage: `linear-gradient(160deg, color-mix(in srgb, ${accent} 14%, transparent), transparent 65%)` } : undefined} initial={{ opacity: 0, y: 12 }} animate={{ opacity: 1, y: 0 }} title={hint}>
+      {icon && (
+        <span className="mb-2 grid h-8 w-8 place-items-center rounded-xl" style={{ color: accent, background: `color-mix(in srgb, ${accent} 18%, transparent)` }}>
+          <Icon name={icon} size={17} />
+        </span>
+      )}
       <p className="text-[10px] uppercase tracking-widest text-[var(--muted)] sm:text-[11px]">{label}</p>
       <div className="mt-1 flex items-baseline gap-2 sm:mt-2">
         <span className="text-3xl font-light tabular-nums sm:text-4xl" style={{ color: accent }}>
@@ -42,13 +50,7 @@ export function Kpi({
           {value !== null && suffix && <span className="ml-0.5 text-xl text-[var(--muted)]">{suffix}</span>}
         </span>
         {badge && (
-          <span
-            className="rounded-full px-2 py-0.5 text-[11px] font-medium"
-            style={{
-              color: badge.good ? "var(--teal)" : "var(--coral)",
-              background: `color-mix(in srgb, ${badge.good ? "var(--teal)" : "var(--coral)"} 14%, transparent)`,
-            }}
-          >
+          <span className="rounded-full bg-[rgb(var(--tint)/0.08)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
             {badge.text}
           </span>
         )}

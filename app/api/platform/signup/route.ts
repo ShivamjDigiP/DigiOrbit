@@ -3,9 +3,9 @@ import { z } from "zod";
 import { checkOrigin } from "@/lib/auth/guard";
 import { isSecure } from "@/lib/auth/config";
 import { clientIp, limit } from "@/lib/ratelimit";
-import { AuthError, createSession, sessionCookie, signUp } from "@/lib/platform/auth";
+import { AuthError, createSession, destinationFor, resolveSession, sessionCookie, signUp } from "@/lib/platform/auth";
 
-const Body = z.object({ email: z.string().max(200), name: z.string().max(80), password: z.string().max(200), workspaceName: z.string().max(80).optional() });
+const Body = z.object({ email: z.string().max(200), name: z.string().max(80), password: z.string().max(200), workspaceName: z.string().max(80).optional(), inviteToken: z.string().max(100).optional() });
 
 export async function POST(req: Request) {
   await connection();
@@ -18,9 +18,10 @@ export async function POST(req: Request) {
   try {
     const { userId, workspaceId } = await signUp(parsed.data);
     const { token, expiresAt } = createSession(userId, workspaceId);
-    return Response.json({ ok: true, role: "owner", destination: "/cxo" }, { status: 201, headers: { "Set-Cookie": sessionCookie(token, expiresAt, isSecure(req)) } });
+    const ctx = resolveSession(token);
+    return Response.json({ ok: true, role: ctx?.role, destination: ctx ? destinationFor(ctx) : "/" }, { status: 201, headers: { "Set-Cookie": sessionCookie(token, expiresAt, isSecure(req)) } });
   } catch (e) {
-    if (e instanceof AuthError) return Response.json({ error: e.message }, { status: e.code === "taken" ? 409 : e.code === "closed" || e.code === "domain" ? 403 : 400 });
+    if (e instanceof AuthError) return Response.json({ error: e.message }, { status: e.code === "taken" ? 409 : e.code === "closed" || e.code === "domain" ? 403 : e.code === "invite" ? 410 : 400 });
     throw e;
   }
 }

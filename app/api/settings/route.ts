@@ -1,6 +1,5 @@
 import { connection } from "next/server";
 import { clickup } from "@/lib/clickup/client";
-import { authEnabled } from "@/lib/auth/config";
 import { authKey, currentAuth } from "@/lib/auth/context";
 import { withAuth } from "@/lib/auth/guard";
 
@@ -24,8 +23,8 @@ async function read() {
   await connection();
   const a = currentAuth();
   return Response.json({
-    name: await name(),
-    auth: { enabled: authEnabled(), email: a?.email ?? null, user: a?.name ?? null }, // lets the UI show "Sign out"
+    name: (await name()) ?? String(a?.name ?? "").split(" ")[0] ?? null,
+    auth: { enabled: true, email: a?.email ?? null, user: a?.name ?? null }, // lets the UI show "Sign out"
   });
 }
 

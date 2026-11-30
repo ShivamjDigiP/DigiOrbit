@@ -1,41 +1,7 @@
 @import "tailwindcss";
+@import "./design-tokens.css";
 
-:root {
-  --bg: #060a18;
-  --fg: #e8ecff;
-  --muted: #8b93b8;
-  --teal: #34d6b0;
-  --amber: #ffb547;
-  --coral: #ff6b81;
-  --violet: #8b7bff;
-  --glass: rgba(255, 255, 255, 0.05);
-  --glass-border: rgba(160, 175, 255, 0.16);
-  --tint: 255 255 255; /* used as rgb(var(--tint)/α) for surfaces & hairlines; flips in light theme */
-  --overlay: rgba(4, 6, 15, 0.82);
-  --g1: rgba(95, 80, 255, 0.22);
-  --g2: rgba(40, 200, 170, 0.14);
-  --shadow: none;
-  color-scheme: dark;
-}
-
-/* Read-only mode = light theme (as in the design) */
-:root[data-theme="light"] {
-  --bg: #f4f6fd;
-  --fg: #171b3a;
-  --muted: #5a6290;
-  --teal: #0c9f7c;
-  --amber: #cf7f0a;
-  --coral: #dc3d5a;
-  --violet: #5b48e0;
-  --glass: rgba(255, 255, 255, 0.7);
-  --glass-border: rgba(90, 100, 180, 0.2);
-  --tint: 30 36 90;
-  --overlay: rgba(238, 241, 252, 0.85);
-  --g1: rgba(150, 140, 255, 0.22);
-  --g2: rgba(120, 220, 210, 0.2);
-  --shadow: 0 10px 34px rgba(70, 80, 160, 0.1);
-  color-scheme: light;
-}
+/* Tokens (colours, type, spacing, radius) live in design-tokens.css. Spec: docs/digiorbit/design-system.md */
 
 @theme inline {
   --color-background: var(--bg);
@@ -105,9 +71,18 @@ body,
     position: relative;
     background: var(--glass);
     border: 1px solid var(--glass-border);
-    backdrop-filter: blur(18px) saturate(140%);
-    border-radius: 20px;
+    backdrop-filter: var(--blur-glass);
+    border-radius: var(--radius-lg);
     box-shadow: var(--shadow);
+  }
+  /* solid section card: lists, tables and long text sit on this */
+  .glass-solid {
+    min-width: 0;
+    position: relative;
+    background: var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-1);
   }
   .glass::after {
     content: "";
@@ -121,6 +96,17 @@ body,
   }
   .glass:hover::after {
     opacity: 1;
+  }
+  /* the one focus style for components/ui: a 2px gap in the page colour, then a 2px violet ring */
+  .ui-focus:focus-visible {
+    outline: none;
+    box-shadow: var(--focus-ring);
+  }
+  /* glass on the shell: rail, header, bottom nav, banner, KPI cards */
+  .ui-glass {
+    background: var(--surface-glass);
+    backdrop-filter: var(--blur-glass);
+    border: 1px solid var(--border-strong);
   }
   /* quiet pill used for chips and filters */
   .chip {
@@ -139,6 +125,14 @@ body,
   }
   .chip[aria-pressed="true"] {
     background: rgb(var(--tint) / 0.1);
+  }
+}
+
+/* No backdrop blur (old browsers): glass falls back to the solid card colour so text keeps its contrast */
+@supports not (backdrop-filter: blur(1px)) {
+  .glass,
+  .ui-glass {
+    background: var(--surface-1);
   }
 }
 
@@ -212,7 +206,7 @@ body {
 }
 html,
 body {
-  background-color: #060a18; /* same as the splash/launch colour: nothing can flash white or mismatch at the edges */
+  background-color: var(--bg); /* same as the splash/launch colour: nothing can flash white or mismatch at the edges */
 }
 
 /* Swipeable rows: no visible scrollbar */

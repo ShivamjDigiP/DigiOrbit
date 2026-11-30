@@ -130,7 +130,7 @@ describe("GitHub adapter", () => {
     expect(by.p7d.author).toBeNull(); // no GitHub account to attribute to: not guessed
     expect(by.direct1.prNumber).toBeUndefined();
     expect(by.merge1.parents).toBe(2);
-    expect(b.notes.join(" ")).toMatch(/acme\/broken skipped/);
+    expect(b.partial.join(" ")).toMatch(/acme\/broken skipped/); // an unreadable repo makes the read partial: its work is missing
     expect(b.commits.every((c) => c.repo === "acme/app")).toBe(true); // old and archived repos are not read
   });
 
@@ -242,9 +242,9 @@ describe("sync", () => {
   it("links one developer across ClickUp and GitHub by e-mail or name, and leaves strangers unlinked", async () => {
     const { sync, load, db } = await fresh();
     const aria = person("clickup", "11", "Aria Shah", "aria@acme.com");
-    sync.saveBatch("ws_default", { people: [aria], tasks: [task("t1", aria)], commits: [], prs: [], notes: [] }, NOW);
+    sync.saveBatch("ws_default", { people: [aria], tasks: [task("t1", aria)], commits: [], prs: [], notes: [], partial: [] }, NOW);
     sync.saveBatch("ws_default", {
-      people: [], tasks: [], notes: [], prs: [],
+      people: [], tasks: [], notes: [], partial: [], prs: [],
       commits: [
         { repo: "acme/app", sha: "a", author: person("github", "ariaS", "A S", "aria@acme.com", "ariaS"), at: NOW - DAY, additions: 5, deletions: 1, message: "feat: work" }, // same e-mail
         { repo: "acme/app", sha: "b", author: person("github", "ben-gh", "Ben Carter", undefined, "ben-gh"), at: NOW - DAY, additions: 2, deletions: 2, message: "feat: work" }, // nobody called Ben yet
@@ -261,7 +261,7 @@ describe("sync", () => {
   it("is idempotent: syncing the same batch twice changes nothing", async () => {
     const { sync, db } = await fresh();
     const a = person("clickup", "11", "Aria Shah", "aria@acme.com");
-    const batch = { people: [a], tasks: [task("t1", a), task("t2", a)], commits: [{ repo: "r", sha: "s1", author: null, at: NOW, additions: 1, deletions: 1, message: "feat: work" }], prs: [], notes: [] };
+    const batch = { people: [a], tasks: [task("t1", a), task("t2", a)], commits: [{ repo: "r", sha: "s1", author: null, at: NOW, additions: 1, deletions: 1, message: "feat: work" }], prs: [], notes: [], partial: [] };
     sync.saveBatch("ws_default", batch, NOW);
     sync.saveBatch("ws_default", batch, NOW + 1000);
     const n = (t: string) => (db().prepare(`SELECT count(*) c FROM ${t}`).get() as any).c;
@@ -271,8 +271,8 @@ describe("sync", () => {
   it("drops the row of someone who was un-assigned, and keeps a known start time when a later sync cannot see it", async () => {
     const { sync, db } = await fresh();
     const a = person("clickup", "11", "Aria Shah"), b = person("clickup", "12", "Ben Carter");
-    sync.saveBatch("ws_default", { people: [a, b], tasks: [task("t1", a, { startedAt: NOW - 5 * DAY }), task("t1", b)], commits: [], prs: [], notes: [] }, NOW);
-    sync.saveBatch("ws_default", { people: [], tasks: [task("t1", a, { startedAt: undefined })], commits: [], prs: [], notes: [] }, NOW);
+    sync.saveBatch("ws_default", { people: [a, b], tasks: [task("t1", a, { startedAt: NOW - 5 * DAY }), task("t1", b)], commits: [], prs: [], notes: [], partial: [] }, NOW);
+    sync.saveBatch("ws_default", { people: [], tasks: [task("t1", a, { startedAt: undefined })], commits: [], prs: [], notes: [], partial: [] }, NOW);
     const rows = db().prepare("SELECT started_at FROM tasks").all() as any[];
     expect(rows).toHaveLength(1);
     expect(rows[0].started_at).toBe(NOW - 5 * DAY);
@@ -281,7 +281,7 @@ describe("sync", () => {
   it("rolls back the whole batch when something fails mid-way", async () => {
     const { sync, db } = await fresh();
     const a = person("clickup", "11", "Aria Shah");
-    expect(() => sync.saveBatch("ws_default", { people: [a], tasks: [task("t1", a), { ...task("t2", a), createdAt: undefined as any }], commits: [], prs: [], notes: [] }, NOW)).toThrow();
+    expect(() => sync.saveBatch("ws_default", { people: [a], tasks: [task("t1", a), { ...task("t2", a), createdAt: undefined as any }], commits: [], prs: [], notes: [], partial: [] }, NOW)).toThrow();
     expect((db().prepare("SELECT count(*) c FROM tasks").get() as any).c).toBe(0);
     expect((db().prepare("SELECT count(*) c FROM people").get() as any).c).toBe(0);
   });
@@ -291,7 +291,7 @@ describe("sync", () => {
     const { analyzeTeam } = await import("../lib/analytics/capability");
     const a = person("clickup", "11", "Aria Shah", "aria@acme.com");
     const tasks = Array.from({ length: 30 }, (_, i) => task(`t${i}`, a, { createdAt: NOW - (40 - i) * DAY, startedAt: NOW - (39 - i) * DAY, doneAt: NOW - (38 - i) * DAY, dueAt: NOW - (36 - i) * DAY }));
-    sync.saveBatch("ws_default", { people: [a], tasks, commits: [], prs: [], notes: [] }, NOW);
+    sync.saveBatch("ws_default", { people: [a], tasks, commits: [], prs: [], notes: [], partial: [] }, NOW);
     const [card] = analyzeTeam(load.loadDataset("ws_default"), NOW, 30);
     expect(card.person.name).toBe("Aria Shah");
     expect(card.metrics.current.completed).toBeGreaterThan(10);
@@ -328,7 +328,7 @@ describe("account suggestions", () => {
     const { linkIdentity } = await import("../lib/integrations/identity");
     store.ensureWorkspace("other", "Other");
     const a = { provider: "clickup" as const, externalId: "11", name: "Yash Pattnaik", email: "y@acme.com" };
-    sync.saveBatch("ws_default", { people: [a], tasks: [], commits: [{ repo: "r", sha: "s", author: { provider: "github", externalId: "YashpDigiP", login: "YashpDigiP" }, at: NOW - DAY, additions: 3, deletions: 1, message: "feat: work" }], prs: [], notes: [] }, NOW);
+    sync.saveBatch("ws_default", { people: [a], tasks: [], commits: [{ repo: "r", sha: "s", author: { provider: "github", externalId: "YashpDigiP", login: "YashpDigiP" }, at: NOW - DAY, additions: 3, deletions: 1, message: "feat: work" }], prs: [], notes: [], partial: [] }, NOW);
     expect(load.loadDataset("ws_default").commits).toHaveLength(0);
     const [acct] = load.unlinkedAccounts("ws_default");
     const person = load.loadDataset("ws_default").people[0];
@@ -349,7 +349,7 @@ describe("promotion pull requests", () => {
     const gh = { provider: "github" as const, externalId: "dara-gh", login: "dara-gh", email: "dara@acme.com" };
     const base = { author: gh, openedAt: NOW - 3 * DAY, mergedAt: NOW - 2 * DAY };
     sync.saveBatch("ws_default", {
-      people: [dara], tasks: [], commits: [], notes: [],
+      people: [dara], tasks: [], commits: [], notes: [], partial: [],
       prs: [
         npr({ ...base, repo: "acme/app", number: 1, headBranch: "feat/login", baseBranch: "develop" }), // her own work
         npr({ ...base, repo: "acme/app", number: 2, headBranch: "feat/reports", baseBranch: "develop" }), // her own work
@@ -372,7 +372,7 @@ describe("repositories that are no longer connected", () => {
     const { npr, nc } = await import("./helpers");
     const gh = { provider: "github" as const, externalId: "a", login: "a" };
     f.sync.saveBatch("ws_default", {
-      people: [], tasks: [], notes: [],
+      people: [], tasks: [], notes: [], partial: [],
       commits: [nc({ repo: "org/kept", sha: "1", author: gh, at: NOW }), nc({ repo: "me/personal-test", sha: "2", author: gh, at: NOW })],
       prs: [npr({ repo: "org/kept", number: 1, author: gh }), npr({ repo: "me/personal-test", number: 2, author: gh })],
     }, NOW);
@@ -401,7 +401,7 @@ describe("repositories that are no longer connected", () => {
     const { sync, store, id, n, db } = await setup();
     db().prepare("UPDATE integrations SET last_sync_at = ? WHERE id = ?").run(NOW - DAY, id);
     const { ADAPTERS } = sync;
-    const spy = vi.spyOn(ADAPTERS.github, "sync").mockResolvedValue({ people: [], tasks: [], commits: [], prs: [], notes: [], repos: ["org/kept"] });
+    const spy = vi.spyOn(ADAPTERS.github, "sync").mockResolvedValue({ people: [], tasks: [], commits: [], prs: [], notes: [], partial: [], repos: ["org/kept"] });
     const r = await sync.syncIntegration("ws_default", id, { now: NOW });
     expect(r.ok).toBe(true);
     expect(n("commits", "me/personal-test")).toBe(1); // untouched
@@ -410,5 +410,82 @@ describe("repositories that are no longer connected", () => {
     expect(n("commits", "me/personal-test")).toBe(0);
     spy.mockRestore();
     void store;
+  });
+
+  it("a sync that stops at a page limit is marked partial, says why, and clears once a later sync reads everything", async () => {
+    const { sync, store, id } = await setup();
+    const spy = vi.spyOn(sync.ADAPTERS.github, "sync").mockResolvedValueOnce({ people: [], tasks: [], commits: [], prs: [], notes: [], partial: ["org/big: more than 600 pull requests in the period; only the newest were read."] });
+    const r = await sync.syncIntegration("ws_default", id, { now: NOW });
+    expect(r.ok && r.partial).toHaveLength(1);
+    const row = store.listIntegrations("ws_default").find((i) => i.id === id)!;
+    expect(row.status).toBe("partial");
+    expect(row.partialNote).toMatch(/only the newest were read/);
+    spy.mockResolvedValueOnce({ people: [], tasks: [], commits: [], prs: [], notes: [], partial: [] });
+    await sync.syncIntegration("ws_default", id, { now: NOW + DAY });
+    const after = store.listIntegrations("ws_default").find((i) => i.id === id)!;
+    expect(after.status).toBe("ok");
+    expect(after.partialNote).toBeNull();
+    spy.mockRestore();
+  });
+});
+
+describe("disconnecting a task tracker", () => {
+  const batch = (source: "clickup" | "jira", ext: string, who: string, name: string) => ({
+    people: [{ provider: source, externalId: who, name }],
+    tasks: [{ source, externalId: ext, assignee: { provider: source, externalId: who, name }, project: "Shop", title: "t", priority: "normal" as const, stage: "todo" as const, status: "open", createdAt: NOW - DAY, updatedAt: NOW }],
+    commits: [], prs: [], notes: [], partial: [],
+  });
+  const count = (db: any, table: string) => (db().prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n;
+
+  it("removes that tracker's tasks, accounts and orphaned people, and leaves the other tracker alone", async () => {
+    const { store, sync, db } = await fresh();
+    const cu = store.saveIntegration({ workspaceId: "ws_default", provider: "clickup", label: "CU", config: {}, secret: "pk_12345678" });
+    store.saveIntegration({ workspaceId: "ws_default", provider: "jira", label: "JI", config: {}, secret: "tok_12345678" });
+    sync.saveBatch("ws_default", batch("clickup", "c1", "11", "Aria Shah"), NOW);
+    sync.saveBatch("ws_default", batch("jira", "J-1", "acc-9", "Ben Carter"), NOW);
+    expect(count(db, "tasks")).toBe(2);
+
+    const removed = store.removeIntegration(cu, "ws_default");
+    expect(removed).toEqual({ tasks: 1, people: 1 });
+    expect(db().prepare("SELECT source FROM tasks").all()).toEqual([{ source: "jira" }]);
+    expect(db().prepare("SELECT name FROM people").all()).toEqual([{ name: "Ben Carter" }]);
+  });
+
+  it("keeps a person who has also been matched to another tool, and one the CXO has classified", async () => {
+    const { store, sync, db } = await fresh();
+    const cu = store.saveIntegration({ workspaceId: "ws_default", provider: "clickup", label: "CU", config: {}, secret: "pk_12345678" });
+    sync.saveBatch("ws_default", batch("clickup", "c1", "11", "Aria Shah"), NOW);
+    sync.saveBatch("ws_default", batch("clickup", "c2", "12", "Cara Lee"), NOW);
+    db().prepare("UPDATE people SET level = 'senior' WHERE name = 'Cara Lee'").run();
+    sync.saveBatch("ws_default", batch("jira", "J-1", "acc-1", "Aria Shah"), NOW); // same name: linked to the same person
+
+    store.removeIntegration(cu, "ws_default");
+    expect((db().prepare("SELECT name FROM people ORDER BY name").all() as { name: string }[]).map((p) => p.name)).toEqual(["Aria Shah", "Cara Lee"]);
+    expect(count(db, "tasks")).toBe(1);
+  });
+
+  it("keeps the data while another integration of the same tool is still connected", async () => {
+    const { store, sync, db } = await fresh();
+    const a = store.saveIntegration({ workspaceId: "ws_default", provider: "clickup", label: "A", config: {}, secret: "pk_12345678" });
+    store.saveIntegration({ workspaceId: "ws_default", provider: "clickup", label: "B", config: {}, secret: "pk_87654321" });
+    sync.saveBatch("ws_default", batch("clickup", "c1", "11", "Aria Shah"), NOW);
+    expect(store.removeIntegration(a, "ws_default")).toEqual({ tasks: 0, people: 0 });
+    expect(count(db, "tasks")).toBe(1);
+  });
+
+  it("disconnecting GitHub does not touch tasks", async () => {
+    const { store, sync, db } = await fresh();
+    const gh = store.saveIntegration({ workspaceId: "ws_default", provider: "github", label: "GH", config: {}, secret: "ghp_12345678" });
+    sync.saveBatch("ws_default", batch("clickup", "c1", "11", "Aria Shah"), NOW);
+    expect(store.removeIntegration(gh, "ws_default")).toEqual({ tasks: 0, people: 0 });
+    expect(count(db, "tasks")).toBe(1);
+  });
+
+  it("only removes inside the caller's workspace", async () => {
+    const { store, sync, db } = await fresh();
+    const cu = store.saveIntegration({ workspaceId: "ws_default", provider: "clickup", label: "CU", config: {}, secret: "pk_12345678" });
+    sync.saveBatch("ws_default", batch("clickup", "c1", "11", "Aria Shah"), NOW);
+    expect(store.removeIntegration(cu, "ws_other")).toEqual({ tasks: 0, people: 0 });
+    expect(count(db, "tasks")).toBe(1);
   });
 });

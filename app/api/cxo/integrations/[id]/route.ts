@@ -6,8 +6,8 @@ import { removeIntegration, updateIntegrationConfig } from "@/lib/integrations/s
 
 async function remove(_req: Request, { params }: { params: Promise<{ id: string }> }) {
   await connection();
-  removeIntegration((await params).id, activeWorkspaceId()); // scoped to the caller's workspace: someone else's id deletes nothing
-  return Response.json({ ok: true });
+  const removed = removeIntegration((await params).id, activeWorkspaceId()); // scoped to the caller's workspace: someone else's id deletes nothing
+  return Response.json({ ok: true, removed });
 }
 
 // Change a setting of a connected tool: whether merge commits are counted (applies at once) or which repositories are read (applies on the next full sync).

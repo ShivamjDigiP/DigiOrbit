@@ -156,7 +156,7 @@ export function ProjectPage({
         ppl.set(key, p);
       }
     }
-    const people = [...ppl.values()].sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+    const people = [...ppl.values()].sort((a, b) => Number(a.key === NONE) - Number(b.key === NONE) || a.name.localeCompare(b.name)); // A to Z, "Unassigned" last
 
     const stageCounts: Record<Stage, number> = { backlog: 0, progress: 0, done: 0 };
     for (const t of skip("stages")) stageCounts[t.stage]++;

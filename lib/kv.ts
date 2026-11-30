@@ -1,18 +1,21 @@
 import { promises as fs } from "fs";
 import path from "path";
+import { storeDb, storeReady } from "../modules/store/db";
+import { kvDel, kvGet, kvKeys, kvList, kvPush, kvSet, kvTake } from "../modules/store/kv";
 
-// One small storage interface for everything the app remembers (settings, audit log, chats, pending approvals).
+export { upstashSource } from "../modules/store/upstash";
+
+// One small storage interface for the generic things the app remembers (sessions, profiles, secrets, caches).
+// Chats, approvals, the action log and digest settings have their own tables (modules/store); this covers the rest.
 //
-//   redis  - Upstash Redis over HTTP. Used whenever KV_REST_API_URL + KV_REST_API_TOKEN (or the UPSTASH_REDIS_REST_*
-//            pair) are set. This is what makes the app work on Vercel/serverless, where files can't be written and
-//            every request may land on a different server instance.
-//   file   - JSON files under ./data. Used on your own machine.
-//   memory - Per-instance fallback on serverless hosts with no Redis configured. Nothing crashes, but nothing is
-//            remembered reliably either (a warning is logged once).
+//   sqlite - the store_kv / store_kv_list tables in the platform database. The default everywhere.
+//   file   - JSON files under ./data (the old local backend). Only when forced with KV_BACKEND=file.
+//   memory - per-process, for the tests (KV_BACKEND=memory).
 //
-// Force one with KV_BACKEND=memory|file (the tests use memory).
+// Upstash Redis is no longer written to. If KV_REST_API_URL / KV_REST_API_TOKEN are still set, its data is copied into
+// SQLite once on first use (see modules/store/importer.ts); old local data/ files are copied the same way.
 export interface KV {
-  readonly kind: "redis" | "file" | "memory";
+  readonly kind: "sqlite" | "file" | "memory";
   get<T>(key: string): Promise<T | null>;
   set(key: string, value: unknown, ttlSec?: number): Promise<void>;
   take<T>(key: string): Promise<T | null>; // read and delete in one step, so a value can only be used once
@@ -29,51 +32,7 @@ const safe = (key: string) => {
   return key;
 };
 
-// ---------- Redis (Upstash REST) ----------
-function redis(url: string, token: string): KV {
-  const NS = "clickup-assistant:";
-  async function cmd(args: (string | number)[]): Promise<any> {
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify(args),
-      cache: "no-store",
-    });
-    const body = await res.json().catch(() => ({}));
-    if (!res.ok || body.error) throw new Error(`Storage error: ${body.error ?? res.status}`);
-    return body.result;
-  }
-  const parse = <T,>(s: string | null): T | null => (s === null || s === undefined ? null : (JSON.parse(s) as T));
-  return {
-    kind: "redis",
-    get: async (k) => parse(await cmd(["GET", NS + safe(k)])),
-    set: async (k, v, ttl) => void (await cmd(ttl ? ["SET", NS + safe(k), JSON.stringify(v), "EX", ttl] : ["SET", NS + safe(k), JSON.stringify(v)])),
-    take: async (k) => parse(await cmd(["GETDEL", NS + safe(k)])),
-    del: async (k) => void (await cmd(["DEL", NS + safe(k)])),
-    keys: async (prefix) => {
-      const out: string[] = [];
-      let cursor = "0";
-      do {
-        const [next, batch] = (await cmd(["SCAN", cursor, "MATCH", `${NS}${prefix}*`, "COUNT", 200])) as [string, string[]];
-        out.push(...batch.map((k) => k.slice(NS.length)));
-        cursor = next;
-      } while (cursor !== "0");
-      return out;
-    },
-    push: async (k, v, max) => {
-      await cmd(["LPUSH", NS + safe(k), JSON.stringify(v)]);
-      await cmd(["LTRIM", NS + safe(k), 0, max - 1]);
-    },
-    list: async (k, n) => ((await cmd(["LRANGE", NS + safe(k), 0, n - 1])) as string[]).map((s) => JSON.parse(s)),
-    incr: async (k, ttl) => {
-      const n = Number(await cmd(["INCR", NS + safe(k)]));
-      if (n === 1) await cmd(["EXPIRE", NS + safe(k), ttl]); // the window starts at the first hit
-      return n;
-    },
-  };
-}
-
-// Counters are short-lived and only matter per server, so files and memory share one in-memory implementation.
+// Counters are short-lived and only matter per server, so every backend shares one in-memory implementation.
 function counters() {
   const g = globalThis as unknown as { __kvCounters?: Map<string, { n: number; exp: number }> };
   const m = (g.__kvCounters ??= new Map());
@@ -128,7 +87,27 @@ function files(): KV {
   };
 }
 
-// ---------- Memory (fallback) ----------
+// ---------- SQLite (default) ----------
+function sqlite(): KV {
+  // The database is opened on first use, not when kv() is called.
+  const run = async <T,>(fn: (d: ReturnType<typeof storeDb>) => T): Promise<T> => {
+    await storeReady();
+    return fn(storeDb());
+  };
+  return {
+    kind: "sqlite",
+    get: <T,>(k: string) => run((d) => kvGet<T>(d, safe(k))),
+    set: (k, v, ttl) => run((d) => kvSet(d, safe(k), v, ttl)),
+    take: <T,>(k: string) => run((d) => kvTake<T>(d, safe(k))),
+    del: (k) => run((d) => kvDel(d, safe(k))),
+    keys: (prefix) => run((d) => kvKeys(d, prefix)),
+    push: (k, v, max) => run((d) => kvPush(d, safe(k), v, max)),
+    list: <T,>(k: string, n: number) => run((d) => kvList<T>(d, safe(k), n)),
+    incr: counters(),
+  };
+}
+
+// ---------- Memory (tests) ----------
 function memory(): KV {
   const g = globalThis as unknown as { __kvMem?: { kv: Map<string, { v: string; exp?: number }>; lists: Map<string, string[]> } };
   const m = (g.__kvMem ??= { kv: new Map(), lists: new Map() }); // survives hot reloads
@@ -161,16 +140,8 @@ let chosen: KV | undefined;
 export function kv(): KV {
   if (chosen) return chosen;
   const forced = process.env.KV_BACKEND;
-  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL;
-  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN;
-  const serverless = !!(process.env.VERCEL || process.env.AWS_LAMBDA_FUNCTION_NAME || process.env.NETLIFY);
-
   if (forced === "memory") chosen = memory();
   else if (forced === "file") chosen = files();
-  else if (url && token) chosen = redis(url, token);
-  else if (serverless) {
-    console.warn("[storage] No Redis configured on a serverless host: settings, chats and approvals are NOT saved reliably. Add an Upstash Redis integration (KV_REST_API_URL / KV_REST_API_TOKEN).");
-    chosen = memory();
-  } else chosen = files();
+  else chosen = sqlite();
   return chosen;
 }

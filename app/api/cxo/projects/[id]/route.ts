@@ -1,10 +1,11 @@
 import { connection } from "next/server";
 import { withPlatform } from "@/lib/platform/guard";
 import { activeWorkspaceId } from "@/lib/platform/workspace";
-import { daysParam } from "@/lib/platform/params";
+import { periodParam } from "@/lib/platform/params";
 import { deleteProject, getProjectDef, ProjectInput, saveProject } from "@/lib/platform/projects";
 import { loadDataset } from "@/lib/analytics/load";
 import { projectReport } from "@/lib/analytics/projects";
+import { scopeDataset } from "@/modules/identity/scope";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -14,7 +15,8 @@ async function report(req: Request, { params }: Ctx) {
   const ws = activeWorkspaceId();
   const def = getProjectDef(ws, (await params).id);
   if (!def) return Response.json({ error: "Project not found" }, { status: 404 });
-  return Response.json(projectReport(loadDataset(ws), def, Date.now(), daysParam(req)));
+  const period = periodParam(req);
+  return Response.json(projectReport(scopeDataset(loadDataset(ws)), def, period.now, period.days));
 }
 
 async function replace(req: Request, { params }: Ctx) {
@@ -33,6 +35,6 @@ async function remove(_req: Request, { params }: Ctx) {
   return deleteProject(activeWorkspaceId(), (await params).id) ? Response.json({ ok: true }) : Response.json({ error: "Project not found" }, { status: 404 });
 }
 
-export const GET = withPlatform(report);
+export const GET = withPlatform(report, { team: true });
 export const PUT = withPlatform(replace, { write: true });
 export const DELETE = withPlatform(remove, { write: true });

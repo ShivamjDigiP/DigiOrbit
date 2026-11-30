@@ -102,7 +102,7 @@ export function PersonTasks({ tasks, rangeText }: { tasks: PersonWork["tasks"]; 
                 <td className="max-w-[340px] py-2.5 pr-3">
                   {t.url ? <a href={t.url} target="_blank" rel="noreferrer" className="hover:underline" title="Open in the task tool">{t.title} <span aria-hidden className="text-[var(--muted)]">↗</span></a> : t.title}
                   {t.subtask && <span className="ml-2 rounded-full bg-[rgb(var(--tint)/0.1)] px-1.5 py-0.5 text-[10px] text-[var(--muted)]" title="A subtask of another task">subtask</span>}
-                  {!t.counted && <p className="mt-0.5 text-[11px] text-[var(--amber)]">Not in the rating: part of a bulk import</p>}
+                  {!t.counted && <p className="mt-0.5 text-[11px] text-[var(--amber)]">Not in pace or on-time: part of a bulk import</p>}
                 </td>
                 <td className="py-2.5 pr-3 text-[var(--muted)]">{t.project}</td>
                 <td className="py-2.5 pr-3"><StatusPill status={t.status} stage={t.stage} /></td>
@@ -121,7 +121,7 @@ export function PersonTasks({ tasks, rangeText }: { tasks: PersonWork["tasks"]; 
         {shown < visible.length && <button onClick={() => setShown((n) => n + 50)} className="chip">Show more</button>}
       </div>
       {tasks.subtasks > 0 && <p className="mt-3 text-xs text-[var(--muted)]">{tasks.subtasks} of these {tasks.subtasks === 1 ? "is a subtask" : "are subtasks"}. ClickUp&apos;s board hides subtasks unless its Subtasks switch is on, so a board can show fewer tasks than this list.</p>}
-      {tasks.notCounted > 0 && <p className="mt-3 rounded-xl bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-3 py-2 text-xs">{tasks.notCounted} {tasks.notCounted === 1 ? "task was" : "tasks were"} created in a bulk import and closed or left untouched the same day. {tasks.notCounted === 1 ? "It is" : "They are"} listed here but left out of the rating, because the dates say nothing about when the work was done.</p>}
+      {tasks.notCounted > 0 && <p className="mt-3 rounded-xl bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-3 py-2 text-xs">{tasks.notCounted} {tasks.notCounted === 1 ? "task was" : "tasks were"} created in a bulk import and closed or left untouched the same day. {tasks.notCounted === 1 ? "It is" : "They are"} listed here but left out of the pace and on-time figures, because the dates say nothing about when the work was done.</p>}
     </Section>
   );
 }

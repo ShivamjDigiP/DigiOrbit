@@ -1,23 +1,43 @@
 import { randomBytes } from "node:crypto";
+import { envAllowedDomains } from "./auth";
+import { allJoinDomains } from "@/modules/identity/members";
 
 // Google sign-in (OAuth authorization-code flow). Only active when GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are set.
 // NOTE: written from Google's documentation and not yet run against a live Google project (no credentials were available).
 // Add http(s)://<your host>/api/platform/google/callback as an authorised redirect URI in Google Cloud Console.
 export const STATE_COOKIE = "px_oauth";
+export const INVITE_COOKIE = "px_invite"; // the invite token carried through the Google round trip
 export const googleEnabled = () => !!process.env.GOOGLE_CLIENT_ID && !!process.env.GOOGLE_CLIENT_SECRET;
 export const redirectUri = (origin: string) => `${origin}/api/platform/google/callback`;
 export const newState = () => randomBytes(24).toString("base64url");
 
-export function authorizeUrl(origin: string, state: string) {
+// Which e-mail domains Google sign-in is for: the operator's PLATFORM_ALLOWED_EMAIL_DOMAINS when set, else the orgs' join
+// domains. Empty means any. The server re-checks every new account (lib/platform/auth.ts), this only guides Google.
+export const googleDomains = (): string[] => {
+  const env = envAllowedDomains();
+  return env.length ? env : allJoinDomains();
+};
+
+// Google's "hd" hint narrows the account chooser to one domain. Only sent when there is exactly one, and never for an
+// invite (the invited address may be on another domain).
+export const hostedDomainHint = (opts: { invite?: boolean } = {}): string | null => {
+  if (opts.invite) return null;
+  const list = googleDomains();
+  return list.length === 1 ? list[0] : null;
+};
+
+export function authorizeUrl(origin: string, state: string, opts: { hd?: string | null } = {}) {
   const u = new URL("https://accounts.google.com/o/oauth2/v2/auth");
-  u.search = new URLSearchParams({
+  const q = new URLSearchParams({
     client_id: process.env.GOOGLE_CLIENT_ID!,
     redirect_uri: redirectUri(origin),
     response_type: "code",
     scope: "openid email profile",
     state,
     prompt: "select_account",
-  }).toString();
+  });
+  if (opts.hd) q.set("hd", opts.hd);
+  u.search = q.toString();
   return u.toString();
 }
 

@@ -19,7 +19,7 @@ export function AccountFooter() {
 
   async function signOut() {
     setBusy(true);
-    await fetch("/api/auth/logout", { method: "POST" }).catch(() => {});
+    await fetch("/api/platform/logout", { method: "POST" }).catch(() => {});
     try {
       localStorage.removeItem(ACTIVE_KEY); // the next person on this browser starts clean
     } catch {}

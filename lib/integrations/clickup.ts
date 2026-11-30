@@ -27,13 +27,16 @@ async function pickTeam(secret: string, teamId?: string) {
 }
 
 const MAX_PAGES = 30; // 100 tasks each
-async function fetchTasks(secret: string, teamId: string, params: Record<string, string | number | boolean>) {
+// Reads pages until ClickUp says it was the last one. If the page limit stops it first, that is recorded in `partial`
+// so the screens say the counts may be incomplete instead of quietly showing fewer tasks.
+async function fetchTasks(secret: string, teamId: string, params: Record<string, string | number | boolean>, partial: string[], what: string) {
   const out: any[] = [];
   for (let page = 0; page < MAX_PAGES; page++) {
     const data = await get<{ tasks: any[]; last_page?: boolean }>(secret, `/team/${teamId}/task`, { ...params, page, subtasks: true });
     out.push(...data.tasks);
-    if (data.last_page || data.tasks.length < 100) break;
+    if (data.last_page || data.tasks.length < 100) return out;
   }
+  partial.push(`ClickUp: stopped after ${MAX_PAGES * 100} ${what}; the rest were not read.`);
   return out;
 }
 
@@ -52,7 +55,7 @@ async function startTimes(secret: string, ids: string[], notes: string[]): Promi
       }
     }
     // ClickUp answers 200 with nothing at all on plans without Time In Status, so an empty result is the signal
-    if (ids.length > 0 && started.size === 0) notes.push("ClickUp gave no start times (Time In Status is not available on this ClickUp plan). Speed from start to done is left out of the score instead of being guessed.");
+    if (ids.length > 0 && started.size === 0) notes.push("ClickUp gave no start times (Time In Status is not available on this ClickUp plan). Speed from start to done is left out instead of being guessed.");
   } catch (e) {
     notes.push(`ClickUp start times unavailable (${(e as Error).message.slice(0, 120)}). Cycle time is left out rather than guessed; enable the "Total time in Status" ClickApp to get it.`);
   }
@@ -79,8 +82,8 @@ export const clickupAdapter: Adapter<ClickUpConfig> = {
 
     // Tasks touched since the last sync, plus every task that is still open (old open work still counts as workload)
     const [recent, open] = await Promise.all([
-      fetchTasks(secret, team.id, { include_closed: true, date_updated_gt: since }),
-      fetchTasks(secret, team.id, { include_closed: false }),
+      fetchTasks(secret, team.id, { include_closed: true, date_updated_gt: since }, batch.partial, "recently updated tasks"),
+      fetchTasks(secret, team.id, { include_closed: false }, batch.partial, "open tasks"),
     ]);
     const byId = new Map<string, any>();
     for (const t of [...open, ...recent]) byId.set(t.id, t);

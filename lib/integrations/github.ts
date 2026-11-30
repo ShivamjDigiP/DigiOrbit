@@ -8,6 +8,7 @@ import {
   type GitHubConfig,
   type NormCommit,
   type NormPr,
+  type NormReview,
   type PersonHint,
 } from "./types";
 
@@ -76,7 +77,7 @@ query($owner:String!, $name:String!, $after:String) {
         number title body state createdAt updatedAt mergedAt baseRefName headRefName changedFiles additions deletions
         labels(first:6) { nodes { name } }
         author { login ... on User { name } }
-        reviews(first:50) { nodes { state submittedAt } }
+        reviews(first:50) { totalCount nodes { id state submittedAt author { login ... on User { name } } } }
         commits(first:100) { totalCount pageInfo { hasNextPage endCursor } nodes { commit { ${COMMIT_FIELDS} } } }
       }
     }
@@ -126,6 +127,12 @@ type GCommit = {
   } | null;
   associatedPullRequests?: { totalCount: number };
 };
+type GReview = {
+  id?: string;
+  state: string;
+  submittedAt?: string | null;
+  author?: { login?: string; name?: string } | null;
+};
 type GPr = {
   number: number;
   title: string;
@@ -141,7 +148,7 @@ type GPr = {
   deletions: number;
   labels?: { nodes: { name: string }[] };
   author?: { login?: string; name?: string } | null;
-  reviews?: { nodes: { state: string; submittedAt?: string | null }[] };
+  reviews?: { totalCount?: number; nodes: GReview[] };
   commits?: {
     totalCount: number;
     pageInfo?: { hasNextPage: boolean; endCursor: string | null };
@@ -209,6 +216,28 @@ export async function listAccessibleRepos(secret: string, org?: string): Promise
     if (items.length < 100) break;
   }
   return out.slice(0, MAX_ACCESSIBLE);
+}
+
+const REVIEW_STATE: Record<string, NormReview["state"]> = { APPROVED: "approved", CHANGES_REQUESTED: "changes_requested", COMMENTED: "commented", DISMISSED: "dismissed" };
+
+// Submitted reviews by people (not bots, not pending drafts), linked to the reviewer like commits are.
+export function toReviews(repo: string, prNumber: number, nodes: GReview[]): NormReview[] {
+  const out: NormReview[] = [];
+  for (const r of nodes) {
+    const login = r.author?.login;
+    const state = REVIEW_STATE[r.state];
+    if (!login || isBot(login) || !state || !r.submittedAt) continue;
+    const submittedAt = Date.parse(r.submittedAt);
+    out.push({
+      repo,
+      prNumber,
+      externalId: r.id ?? `${repo}#${prNumber}:${login}:${submittedAt}`,
+      reviewer: { provider: "github", externalId: login, login, name: r.author?.name || undefined },
+      state,
+      submittedAt,
+    });
+  }
+  return out;
 }
 
 const toCommit = (repo: string, c: GCommit, prNumber?: number): NormCommit => ({
@@ -285,8 +314,12 @@ export const githubAdapter: Adapter<GitHubConfig> = {
                       }
                     : null;
                 note(author);
+                // reviews by people other than the author (no bots), the same people toReviews keeps
                 const reviews = (p.reviews?.nodes ?? []).filter(
-                  (r) => r.state !== "PENDING" && r.submittedAt,
+                  (r) =>
+                    r.state !== "PENDING" &&
+                    r.submittedAt &&
+                    !(r.author?.login && (isBot(r.author.login) || r.author.login === login)),
                 );
                 const first = reviews
                   .map((r) => Date.parse(r.submittedAt!))
@@ -322,6 +355,12 @@ export const githubAdapter: Adapter<GitHubConfig> = {
                   taskRef: taskRefOf(p.title, p.headRefName),
                 };
                 batch.prs.push(pr);
+                for (const rv of toReviews(repo, p.number, p.reviews?.nodes ?? [])) {
+                  note(rv.reviewer);
+                  batch.reviews!.push(rv);
+                }
+                if ((p.reviews?.totalCount ?? 0) > (p.reviews?.nodes.length ?? 0))
+                  batch.partial.push(`${repo} #${p.number}: ${p.reviews!.totalCount} reviews; only the first ${p.reviews!.nodes.length} were read.`);
                 if (p.baseRefName) branches.add(p.baseRefName);
                 const take = (nodes: { commit: GCommit }[]) => {
                   for (const { commit } of nodes) {
@@ -354,7 +393,7 @@ export const githubAdapter: Adapter<GitHubConfig> = {
                     : null;
                 }
                 if (more)
-                  batch.notes.push(
+                  batch.partial.push(
                     `${repo} #${p.number}: ${p.commits?.totalCount} commits; only the first ${(MAX_EXTRA_COMMIT_PAGES + 1) * 100} were read.`,
                   );
               }
@@ -367,13 +406,14 @@ export const githubAdapter: Adapter<GitHubConfig> = {
                 break; // reached PRs older than the window
               after = conn.pageInfo.endCursor;
               if (page === MAX_PR_PAGES - 1)
-                batch.notes.push(
+                batch.partial.push(
                   `${repo}: more than ${MAX_PR_PAGES * 25} pull requests in the period; only the newest were read.`,
                 );
             }
 
             // 2. direct pushes: commits on the default branch and on the branches PRs merge into that belong to NO pull request
             if (defaultBranch) branches.add(defaultBranch);
+            if (branches.size > MAX_BRANCHES) batch.partial.push(`${repo}: direct commits read from ${MAX_BRANCHES} of ${branches.size} long-lived branches only.`);
             for (const branch of [...branches].slice(0, MAX_BRANCHES)) {
               let cursor: string | null = null;
               for (let page = 0; page < MAX_BRANCH_PAGES; page++) {
@@ -398,15 +438,15 @@ export const githubAdapter: Adapter<GitHubConfig> = {
                 if (!history?.pageInfo?.hasNextPage) break;
                 cursor = history.pageInfo.endCursor;
                 if (page === MAX_BRANCH_PAGES - 1)
-                  batch.notes.push(
+                  batch.partial.push(
                     `${repo} (${branch}): more than ${MAX_BRANCH_PAGES * 100} direct commits; only the newest were read.`,
                   );
               }
             }
             batch.commits.push(...commits.values());
           } catch (e) {
-            // one unreadable repository (no access, empty) must not lose the rest
-            batch.notes.push(
+            // one unreadable repository (no access, empty) must not lose the rest, but its work is missing: say so
+            batch.partial.push(
               `${repo} skipped: ${(e as Error).message.slice(0, 160)}`,
             );
           }

@@ -77,7 +77,7 @@ describe("projectReport", () => {
     expect(part["(no part)"].work.commits).toBe(4);
   });
 
-  it("shows what each person did on each layer, part and repo, and their share", () => {
+  it("shows what each person did on each layer, part and repo, with no share of the whole", () => {
     const aria = r.people.find((p) => p.personId === "a")!;
     const ben = r.people.find((p) => p.personId === "b")!;
     expect(aria.byLayer.frontend.commits).toBe(2);
@@ -85,7 +85,7 @@ describe("projectReport", () => {
     expect(ben.byLayer.backend.commits).toBe(3);
     expect(ben.byLayer.backend.merges).toBe(1); // of his 3 backend commits, one only merges a branch
     expect(ben.byPart.admin.commits).toBe(1);
-    expect(aria.shareOfCommits + ben.shareOfCommits).toBeCloseTo(1);
+    expect("shareOfCommits" in aria).toBe(false); // people are never given a share of the project's work
     expect(aria.kinds).toEqual({ feature: 2, fix: 1 });
   });
 
@@ -121,10 +121,10 @@ describe("projectReport", () => {
 });
 
 describe("repoActivity and person breakdown", () => {
-  it("ranks repos and lists contributors per repo", () => {
+  it("orders repos by activity and lists each repo's contributors A to Z (people are never ranked)", () => {
     const rows = repoActivity(ds, NOW, 30);
     expect(rows[0].repo).toBe("acme/shop-api");
-    expect(rows[0].contributors.map((c) => [c.name, c.work.commits])).toEqual([["Ben", 3], ["Aria", 1]]);
+    expect(rows[0].contributors.map((c) => [c.name, c.work.commits])).toEqual([["Aria", 1], ["Ben", 3]]);
   });
 
   it("totals one person per project, and reports work that is in no project", () => {

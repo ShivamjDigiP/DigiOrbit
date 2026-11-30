@@ -6,25 +6,20 @@ import { BRAND } from "@/lib/brand";
 import { Btn, inputCls } from "@/components/cxo/ui";
 
 const ERRORS: Record<string, string> = {
-  oauth_unavailable: "Sign in with ClickUp isn't set up on this server yet. You can use a personal API token below.",
   cancelled: "Sign-in was cancelled. You can try again.",
   expired: "That sign-in took too long or was started in another browser. Please try again.",
   state: "The sign-in couldn't be verified. Please try again.",
-  rejected: "ClickUp did not accept the sign-in. Please try again.",
   failed: "Something went wrong while signing in. Please try again.",
   not_allowed: "This account is not allowed to sign in here. Ask the owner for access.",
   google_unavailable: "Google sign-in is not set up on this server.",
 };
 
-// One sign-in page for everyone. Which door you use decides where you land:
-//  - your Orbit account (e-mail and password, or Google): the team dashboards at /cxo, or the personal assistant for plain team members;
-//  - ClickUp (or a ClickUp token): your own personal assistant.
-export function LoginForm({ google, oauth, personal, error, next }: { google: boolean; oauth: boolean; personal: boolean; error: string | null; next: string }) {
+// One sign-in page for everyone.
+// Your DigiOrbit account (e-mail and password, or Google). ClickUp is connected afterwards, under My work > Configs.
+export function LoginForm({ google, error, next }: { google: boolean; error: string | null; next: string }) {
   const [mode, setMode] = useState<"in" | "up">("in");
   const [form, setForm] = useState({ name: "", email: "", password: "", workspaceName: "" });
-  const [showToken, setShowToken] = useState(false); // hidden until asked for
-  const [token, setToken] = useState("");
-  const [busy, setBusy] = useState<"account" | "token" | null>(null);
+  const [busy, setBusy] = useState<"account" | null>(null);
   const [message, setMessage] = useState<string | null>(error ? (ERRORS[error] ?? ERRORS.failed) : null);
   const set = (k: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement>) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
@@ -43,24 +38,7 @@ export function LoginForm({ google, oauth, personal, error, next }: { google: bo
       if (!res.ok) throw new Error(data.error ?? `Sign-in failed (HTTP ${res.status}).`);
       // a full page load on purpose: the new session cookie must apply to every request from here on.
       // The server says where this account belongs; a link that was clicked inside the dashboards takes you back there.
-      window.location.assign(next.startsWith("/cxo") ? next : (data.destination ?? "/cxo"));
-    } catch (err) {
-      setMessage((err as Error).message);
-      setBusy(null);
-    }
-  }
-
-  async function submitToken(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy || !token.trim()) return;
-    setBusy("token");
-    setMessage(null);
-    try {
-      const res = await fetch("/api/auth/token", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token }) });
-      const data = await res.json().catch(() => ({}) as { ok?: boolean; error?: string });
-      if (!res.ok || !data.ok) throw new Error(data.error ?? `Sign-in failed (HTTP ${res.status}).`);
-      setToken(""); // don't keep it around in the page
-      window.location.assign(next.startsWith("/cxo") ? "/" : next);
+      window.location.assign(next !== "/" ? next : (data.destination ?? "/"));
     } catch (err) {
       setMessage((err as Error).message);
       setBusy(null);
@@ -114,36 +92,6 @@ export function LoginForm({ google, oauth, personal, error, next }: { google: bo
             </>
           )}
         </div>
-
-        {personal && (
-          <div className="mt-4 rounded-2xl border border-[var(--glass-border)] px-5 py-4">
-            <p className="text-center text-xs text-[var(--muted)]">Only want your own ClickUp assistant?</p>
-            {oauth && (
-              <a
-                href={`/api/auth/login?next=${encodeURIComponent(next.startsWith("/cxo") ? "/" : next)}`}
-                className="mt-3 block rounded-full border border-[var(--glass-border)] px-5 py-2.5 text-center text-sm hover:bg-[rgb(var(--tint)/0.06)]"
-              >
-                Sign in with ClickUp
-              </a>
-            )}
-            <div className="mt-3 text-center">
-              <button type="button" onClick={() => setShowToken((v) => !v)} aria-expanded={showToken} className="text-xs text-[var(--muted)] underline underline-offset-2 hover:text-[var(--fg)]">
-                {showToken ? "Hide the token option" : "Use a personal ClickUp API token"}
-              </button>
-            </div>
-            {showToken && (
-              <motion.form onSubmit={submitToken} className="mt-3 space-y-3" initial={{ opacity: 0, height: 0 }} animate={{ opacity: 1, height: "auto" }}>
-                <input id="token" type="password" autoComplete="off" autoCapitalize="off" spellCheck={false} value={token} onChange={(e) => setToken(e.target.value)} placeholder="pk_…" aria-label="ClickUp personal API token" className={inputCls} />
-                <button disabled={busy !== null || !token.trim()} className="w-full rounded-full border border-[var(--glass-border)] px-5 py-2.5 text-sm font-medium disabled:opacity-40">
-                  {busy === "token" ? "Checking…" : "Sign in with token"}
-                </button>
-                <p className="text-[11px] leading-relaxed text-[var(--muted)]">
-                  In ClickUp: your avatar → <b>Settings</b> → <b>Apps</b> → <b>API Token</b>. It is checked with ClickUp, stored encrypted, and only used for <i>your</i> ClickUp data.
-                </p>
-              </motion.form>
-            )}
-          </div>
-        )}
 
         <p className="mt-5 text-center text-[11px] leading-relaxed text-[var(--muted)]">
           Your connected tools stay connected: you set them up once per workspace. Questions you ask the assistant are sent, with the figures needed to answer, to an AI service (Google Gemini, or Groq as a backup).

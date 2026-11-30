@@ -30,14 +30,12 @@ export type MeStats = {
   impact: {
     completed: number;
     completedPrev: number;
-    points: number;
     priorityMix: { urgent: number; high: number; normal: number; low: number; none: number };
     onTimeRate: number | null;
     medianCycleDays: number | null;
   };
   weekly: { start: string; completed: number; created: number }[];
   heat: { date: string; count: number }[];
-  streak: { current: number; best: number };
   effort: {
     tracked: boolean;
     hours: number;
@@ -56,7 +54,6 @@ export const isBacklog = (t: any) => !isDone(t) && (t.status?.type === "open" ||
 const completedAt = (t: any): number | null =>
   isDone(t) ? Number(t.date_done ?? t.date_closed ?? t.date_updated) || null : null;
 const dayKey = (ms: number) => new Date(ms).toISOString().slice(0, 10);
-const WEIGHT: Record<string, number> = { urgent: 4, high: 3, normal: 2, low: 1 }; // impact points per completed task
 
 async function fetchMyTasks(teamId: string, userId: number) {
   const out: any[] = [];
@@ -199,12 +196,10 @@ export async function computeMe(days = 30): Promise<MeStats> {
     return c >= prevFrom && c < from;
   });
   const mix = { urgent: 0, high: 0, normal: 0, low: 0, none: 0 };
-  let points = 0;
   for (const t of doneInPeriod) {
     const p = t.priority?.priority as keyof typeof mix | undefined;
     if (p && p in mix) mix[p]++;
     else mix.none++;
-    points += WEIGHT[p ?? ""] ?? 1;
   }
   const withDue = doneInPeriod.filter((t) => t.due_date);
   const onTime = withDue.filter((t) => (completedAt(t) ?? 0) <= Number(t.due_date) + DAY).length; // 1 day grace
@@ -231,18 +226,6 @@ export async function computeMe(days = 30): Promise<MeStats> {
     const date = dayKey(now - (83 - i) * DAY);
     return { date, count: perDay.get(date) ?? 0 };
   });
-  let best = 0;
-  let run = 0;
-  for (const d of heat) {
-    run = d.count ? run + 1 : 0;
-    best = Math.max(best, run);
-  }
-  let current = 0;
-  for (let i = heat.length - 1; i >= 0; i--) {
-    if (heat[i].count) current++;
-    else if (i === heat.length - 1) continue; // today may simply not have happened yet
-    else break;
-  }
 
   // ---- effort (tracked time)
   const entries = (time ?? []).filter((e) => Number(e.start) >= from);
@@ -281,7 +264,6 @@ export async function computeMe(days = 30): Promise<MeStats> {
   if (overdueOpen > 0) insights.push(`${overdueOpen} of your open tasks ${overdueOpen === 1 ? "is" : "are"} overdue. Worth clearing first.`);
   if (backlog[0] && backlog[0].ageDays > 30) insights.push(`Your oldest backlog item has waited ${backlog[0].ageDays} days: “${backlog[0].name}”.`);
   if (byProject[0] && hours > 0) insights.push(`You logged ${hours} h; most went to ${byProject[0].label}.`);
-  if (current >= 3) insights.push(`${current}-day completion streak. Keep it going.`);
 
   return {
     days,
@@ -307,14 +289,12 @@ export async function computeMe(days = 30): Promise<MeStats> {
     impact: {
       completed: doneInPeriod.length,
       completedPrev: donePrev.length,
-      points,
       priorityMix: mix,
       onTimeRate: withDue.length >= 3 ? Math.round((onTime / withDue.length) * 100) : null,
       medianCycleDays: cycle.length ? +median(cycle)!.toFixed(1) : null,
     },
     weekly,
     heat,
-    streak: { current, best },
     effort: { tracked: entries.length > 0, hours, daily, byProject },
     insights: insights.slice(0, 5),
   };

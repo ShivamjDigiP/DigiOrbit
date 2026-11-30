@@ -2,7 +2,7 @@
 // cannot import it). Internal identifiers such as the storage prefix, the encryption label and the package name keep the
 // old name on purpose: changing them would orphan saved data and make stored tokens undecryptable.
 export const BRAND = {
-  name: "Orbit",
-  short: "Orbit",
+  name: "DigiOrbit",
+  short: "DigiOrbit",
   tagline: "Your engineering work in one pulse.",
 } as const;

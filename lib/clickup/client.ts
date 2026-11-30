@@ -28,8 +28,8 @@ export async function clickup<T = any>(
   // Whose token? The signed-in person's (set per request by withAuth); in local single-user mode, the one in .env.local.
   const who = currentAuth();
   const token = who?.token || process.env.CLICKUP_API_TOKEN;
-  if (!token) throw new Error(who ? "Your ClickUp sign-in has no token. Please sign in again." : "CLICKUP_API_TOKEN is not set in .env.local");
-  const authorization = who?.scheme === "bearer" ? `Bearer ${token}` : token;
+  if (!token) throw new Error(who ? "ClickUp is not connected yet. Connect it under Configs with your personal API token." : "CLICKUP_API_TOKEN is not set in .env.local");
+  const authorization = token; // personal API tokens are sent as-is
 
   const url = new URL(BASE + path);
   for (const [key, value] of Object.entries(params)) {

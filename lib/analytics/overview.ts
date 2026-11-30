@@ -28,7 +28,6 @@ export type Overview = {
     metrics: PersonCard["metrics"];
     history: { weeks: number; samples: number; confidence: PersonCard["profile"]["confidence"] };
     weekly: number[]; // completed per week, for the sparkline
-    capacity14d: { low: number; likely: number; high: number } | null;
   })[];
   quality: { importedTasks: number; importDays: string[] };
   risks: Risk[];
@@ -43,9 +42,8 @@ export function onlyRole(ds: Dataset, role: Role): Dataset {
 
 export function buildOverview(ds: Dataset, now: number, days: number, role?: Role): Overview {
   if (role) ds = onlyRole(ds, role);
-  // the most active first: what they finished plus their commits and merged pull requests in the period
-  const volume = (c: PersonCard) => c.metrics.current.completed + c.metrics.current.commits + c.metrics.current.prsMerged;
-  const cards = analyzeTeam(ds, now, days).sort((a, b) => volume(b) - volume(a) || a.person.name.localeCompare(b.person.name));
+  // alphabetical: people are never ordered by how much they did (no rankings anywhere in DigiOrbit)
+  const cards = analyzeTeam(ds, now, days).sort((a, b) => a.person.name.localeCompare(b.person.name) || a.person.id.localeCompare(b.person.id));
   const sum = (f: (c: PersonCard) => number) => cards.reduce((n, c) => n + f(c), 0);
   const withRate = cards.filter((c) => c.metrics.current.onTimeRate !== null && c.metrics.current.completed > 0);
   const weightTotal = withRate.reduce((n, c) => n + c.metrics.current.completed, 0);
@@ -97,7 +95,6 @@ export function buildOverview(ds: Dataset, now: number, days: number, role?: Rol
       ...c,
       weekly: profile.weekly,
       history: { weeks: profile.weeksOfHistory, samples: profile.samples, confidence: profile.confidence },
-      capacity14d: profile.confidence === "none" ? null : (({ low, likely, high }) => ({ low, likely, high }))(capacityOver(ds, c.person, 14, now)),
     })),
     risks,
     weekly: weeks,

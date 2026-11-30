@@ -1,6 +1,15 @@
 // Numbered, append-only. Never edit a migration that has shipped: add the next one. SQL stays portable (no SQLite-only
 // tricks beyond INTEGER/TEXT) so the same schema can move to Postgres later.
-export const MIGRATIONS: { id: number; name: string; sql: string }[] = [
+import { SIGNALS_MIGRATIONS } from "@/modules/signals/migrations";
+import { IDENTITY_MIGRATIONS } from "@/modules/identity/migrations";
+import { STORE_MIGRATIONS } from "@/modules/store/migrations";
+import { JOBS_MIGRATIONS } from "@/modules/jobs/migrations";
+
+export type Migration = { id: number; name: string; sql: string };
+
+// Migrations 1-9 live here. Later ones live next to the module that owns them, each with its own reserved id range,
+// and are merged and sorted below (ranges: signals 100-199, identity 200-299, store 300-399, jobs 400-499).
+const CORE: Migration[] = [
   {
     id: 1,
     name: "core",
@@ -247,4 +256,114 @@ UPDATE people SET level = 'senior' WHERE level = 'lead';
 UPDATE people SET role = 'developer' WHERE id IN (SELECT person_id FROM identities WHERE provider = 'github' AND person_id IS NOT NULL);
 `,
   },
+  {
+    id: 8,
+    name: "partial_syncs",
+    sql: `
+-- A sync that hit a page limit or could not read a repository is "partial" (integrations.status and sync_runs.status), and
+-- partial_note says why, so the screens can say the counts may be incomplete instead of quietly showing less work.
+ALTER TABLE integrations ADD COLUMN partial_note TEXT;
+`,
+  },
+  {
+    id: 9,
+    name: "org_model",
+    sql: `
+-- DigiOrbit Stage 1: the org model. A workspace IS the org (the column keeps its old name).
+-- E-mail domains whose people join this org automatically as employees when they sign in (comma separated).
+ALTER TABLE workspaces ADD COLUMN join_domains TEXT;
+
+-- A login is linked to the PERSON it is (so "my page" exists), and carries ACCESS LEVELS, which are not job roles:
+-- employee | manager | hr | leadership | org_admin (comma separated). The old role column stays for compatibility.
+ALTER TABLE memberships ADD COLUMN person_id TEXT REFERENCES people(id) ON DELETE SET NULL;
+ALTER TABLE memberships ADD COLUMN access TEXT NOT NULL DEFAULT 'employee';
+UPDATE memberships SET access = CASE role WHEN 'owner' THEN 'org_admin,leadership' WHEN 'cxo' THEN 'leadership' WHEN 'manager' THEN 'manager' ELSE 'employee' END;
+UPDATE memberships SET person_id = (
+  SELECT p.id FROM people p JOIN users u ON u.id = memberships.user_id
+  WHERE p.workspace_id = memberships.workspace_id AND p.active = 1
+    AND (lower(p.email) = u.email OR p.id IN (SELECT i.person_id FROM identities i WHERE i.workspace_id = memberships.workspace_id AND lower(i.email) = u.email))
+  ORDER BY p.created_at LIMIT 1);
+
+-- Who reports to whom, with history (valid_to NULL = current). kind: line (direct manager) | lead (team lead) | dotted.
+CREATE TABLE reporting_lines (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  manager_person_id TEXT NOT NULL REFERENCES people(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL DEFAULT 'line',
+  valid_from INTEGER NOT NULL,
+  valid_to INTEGER,
+  CHECK (person_id <> manager_person_id)
+);
+CREATE INDEX reporting_lines_manager ON reporting_lines(workspace_id, manager_person_id, valid_to);
+CREATE INDEX reporting_lines_person ON reporting_lines(workspace_id, person_id, valid_to);
+
+-- What each kind of job is followed through, as DATA the admin can edit: Developer, TL, Manager, BA, BDE, HR, Designer, ...
+-- people.role holds the template key.
+CREATE TABLE role_templates (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  label TEXT NOT NULL,
+  description TEXT,
+  signals TEXT NOT NULL DEFAULT '[]',          -- signal keys shown on the person page, in order (JSON array)
+  sections TEXT NOT NULL DEFAULT '[]',         -- person-page sections, in order (JSON array)
+  highlight_rules TEXT NOT NULL DEFAULT '[]',  -- recognition patterns that apply (JSON array)
+  builtin INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  UNIQUE (workspace_id, key)
+);
+
+-- Invitations replace open sign-up: only a hash of the token is stored.
+CREATE TABLE invites (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
+  email TEXT NOT NULL,
+  access TEXT NOT NULL DEFAULT 'employee',
+  person_id TEXT REFERENCES people(id) ON DELETE SET NULL,
+  token_hash TEXT NOT NULL UNIQUE,
+  created_by TEXT,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  accepted_at INTEGER
+);
+CREATE INDEX invites_email ON invites(workspace_id, email);
+
+-- Who did what: admin changes, access changes, approvals, recognition decisions, page views.
+CREATE TABLE audit_log (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  actor_user_id TEXT,
+  action TEXT NOT NULL,
+  subject_kind TEXT,
+  subject_id TEXT,
+  detail_json TEXT,
+  at INTEGER NOT NULL
+);
+CREATE INDEX audit_log_ws_at ON audit_log(workspace_id, at);
+
+-- Background jobs (syncs, digests, highlight detection), run by the in-process worker.
+CREATE TABLE jobs (
+  id TEXT PRIMARY KEY,
+  workspace_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  payload_json TEXT NOT NULL DEFAULT '{}',
+  dedupe_key TEXT,
+  status TEXT NOT NULL DEFAULT 'queued',        -- queued | running | done | failed
+  run_at INTEGER NOT NULL,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  max_attempts INTEGER NOT NULL DEFAULT 3,
+  lease_until INTEGER,
+  last_error TEXT,
+  result_json TEXT,
+  created_at INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX jobs_due ON jobs(status, run_at);
+CREATE UNIQUE INDEX jobs_dedupe ON jobs(dedupe_key) WHERE dedupe_key IS NOT NULL AND status IN ('queued', 'running');
+`,
+  },
 ];
+
+export const MIGRATIONS: Migration[] = [...CORE, ...SIGNALS_MIGRATIONS, ...IDENTITY_MIGRATIONS, ...STORE_MIGRATIONS, ...JOBS_MIGRATIONS].sort((a, b) => a.id - b.id);
+

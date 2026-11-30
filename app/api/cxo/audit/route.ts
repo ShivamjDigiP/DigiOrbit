@@ -15,4 +15,4 @@ async function audit() {
   return Response.json(await auditWorkspace(me.workspaceId));
 }
 
-export const POST = withPlatform(audit);
+export const POST = withPlatform(audit, { write: true });

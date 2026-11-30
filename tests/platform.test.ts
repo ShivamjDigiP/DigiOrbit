@@ -16,6 +16,8 @@ async function fresh() {
 const PW = "correct horse battery";
 const req = (cookie?: string, init: RequestInit = {}) => new Request("http://localhost/api/cxo/x", { headers: cookie ? { cookie } : {}, ...init });
 
+// scrypt and first-time route imports are slow when test files run in parallel
+vi.setConfig({ testTimeout: 30_000 });
 beforeEach(() => vi.restoreAllMocks());
 
 describe("passwords", () => {
@@ -127,16 +129,20 @@ describe("withPlatform guard", () => {
     expect(a.workspaceId).not.toBe(b.workspaceId);
   });
 
-  it("blocks developers from the CXO side, and managers from changing things", async () => {
+  it("access levels decide: employees get in (scoped to themselves) but not team screens; managers see teams but cannot change setup", async () => {
     const { auth, guard, db } = await fresh();
     const { userId, workspaceId } = await auth.signUp({ email: "a@b.co", name: "A", password: PW });
     const t = auth.createSession(userId, workspaceId).token;
     const cookie = `px_session=${t}`;
-    db().prepare("UPDATE memberships SET role = 'manager' WHERE user_id = ?").run(userId);
+    db().prepare("UPDATE memberships SET access = 'manager' WHERE user_id = ?").run(userId);
     expect((await guard.withPlatform(ok)(req(cookie))).status).toBe(200);
+    expect((await guard.withPlatform(ok, { team: true })(req(cookie))).status).toBe(200);
     expect((await guard.withPlatform(ok, { write: true })(req(cookie))).status).toBe(403);
-    db().prepare("UPDATE memberships SET role = 'developer' WHERE user_id = ?").run(userId);
-    expect((await guard.withPlatform(ok)(req(cookie))).status).toBe(403);
+    db().prepare("UPDATE memberships SET access = 'employee' WHERE user_id = ?").run(userId);
+    expect((await guard.withPlatform(ok)(req(cookie))).status).toBe(200); // their own page
+    expect((await guard.withPlatform(ok, { team: true })(req(cookie))).status).toBe(403);
+    db().prepare("UPDATE memberships SET access = 'org_admin' WHERE user_id = ?").run(userId);
+    expect((await guard.withPlatform(ok, { write: true })(req(cookie))).status).toBe(200);
   });
 
   it("refuses a cross-site POST even with a valid session", async () => {
@@ -160,5 +166,66 @@ describe("integrations persist per workspace", () => {
     expect(store.listIntegrations(again!.workspaceId).map((i) => i.id)).toEqual([id]); // still connected: no repeat setup
     expect(store.listIntegrations(b.workspaceId)).toEqual([]);
     expect(store.getIntegration(id, b.workspaceId)).toBeNull();
+  });
+});
+
+describe("Google sign-in", () => {
+  const profile = (email: string, sub = email) => ({ sub, email, name: email.split("@")[0] });
+
+  it("creates the first account as an org admin and links later sign-ins to the same account", async () => {
+    const { auth, db } = await fresh();
+    const first = auth.upsertGoogleUser(profile("boss@digi.com"));
+    expect((db().prepare("SELECT access FROM memberships WHERE user_id = ?").get(first.userId) as any).access).toBe("org_admin,leadership");
+    expect(auth.upsertGoogleUser(profile("boss@digi.com"))).toEqual(first);
+  });
+
+  it("once an org has join domains, Google is for those domains (or invited e-mails) only", async () => {
+    const { auth, db } = await fresh();
+    const { createInvite } = await import("../modules/identity/invites");
+    const boss = auth.upsertGoogleUser(profile("boss@digi.com"));
+    db().prepare("UPDATE workspaces SET join_domains = 'digi.com' WHERE id = ?").run(boss.workspaceId);
+    expect(auth.upsertGoogleUser(profile("dev@digi.com")).workspaceId).toBe(boss.workspaceId);
+    expect(() => auth.upsertGoogleUser(profile("someone@gmail.com"))).toThrow(expect.objectContaining({ code: "domain" }));
+    createInvite(boss.workspaceId, boss.userId, { email: "designer@gmail.com", access: ["employee"] });
+    expect(auth.upsertGoogleUser(profile("designer@gmail.com")).workspaceId).toBe(boss.workspaceId);
+  });
+
+  it("an existing account that comes back through an invite link joins and opens the invited org", async () => {
+    const { auth } = await fresh();
+    const { createInvite } = await import("../modules/identity/invites");
+    const boss = await auth.signUp({ email: "boss@digi.com", name: "Boss", password: PW });
+    const other = auth.upsertGoogleUser(profile("dev@other.com"));
+    const { token } = createInvite(boss.workspaceId, boss.userId, { email: "dev@other.com" });
+    expect(auth.upsertGoogleUser(profile("dev@other.com"), { inviteToken: token })).toEqual({ userId: other.userId, workspaceId: boss.workspaceId });
+    // a used-up token just signs in as usual
+    expect(auth.upsertGoogleUser(profile("dev@other.com"), { inviteToken: token }).userId).toBe(other.userId);
+  });
+
+  it("asks Google for one hosted domain only when exactly one domain applies, and never for an invite", async () => {
+    const { auth, db } = await fresh();
+    process.env.GOOGLE_CLIENT_ID = "cid";
+    const google = await import("../lib/platform/google");
+    expect(google.hostedDomainHint()).toBeNull();
+    const boss = await auth.signUp({ email: "boss@digi.com", name: "Boss", password: PW });
+    db().prepare("UPDATE workspaces SET join_domains = 'digi.com' WHERE id = ?").run(boss.workspaceId);
+    expect(google.hostedDomainHint()).toBe("digi.com");
+    expect(google.hostedDomainHint({ invite: true })).toBeNull();
+    expect(new URL(google.authorizeUrl("http://localhost", "st", { hd: "digi.com" })).searchParams.get("hd")).toBe("digi.com");
+    expect(new URL(google.authorizeUrl("http://localhost", "st")).searchParams.has("hd")).toBe(false);
+    process.env.PLATFORM_ALLOWED_EMAIL_DOMAINS = "a.com,b.com";
+    expect(google.googleDomains()).toEqual(["a.com", "b.com"]);
+    expect(google.hostedDomainHint()).toBeNull();
+    delete process.env.PLATFORM_ALLOWED_EMAIL_DOMAINS;
+    delete process.env.GOOGLE_CLIENT_ID;
+  });
+});
+
+describe("where a login lands", () => {
+  it("DigiOrbit for admins, managers and linked people; My work for unlinked plain developers", async () => {
+    const { auth } = await fresh();
+    expect(auth.destinationFor({ role: "owner", personId: null, access: ["employee", "org_admin"] })).toBe("/overview");
+    expect(auth.destinationFor({ role: "developer", personId: "p1", access: ["employee"] })).toBe("/people/p1");
+    expect(auth.destinationFor({ role: "developer", personId: null, access: ["employee", "manager"] })).toBe("/overview");
+    expect(auth.destinationFor({ role: "developer", personId: null, access: ["employee"] })).toBe("/me");
   });
 });

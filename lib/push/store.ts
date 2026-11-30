@@ -1,10 +1,12 @@
-import { kv } from "../kv";
+import { tx } from "../db";
+import { storeDb, storeReady } from "../../modules/store/db";
+import { deleteDigestRow, getDigestRow, listDigestRows, putDigestRow } from "../../modules/store/digests";
 import { authEnabled } from "../auth/config";
 import { decrypt, encrypt } from "../auth/crypto";
 import { safeTz, type Prefs } from "./schedule";
 
-// One record per person who turned the daily digest on. It is stored under "digest/<ClickUp user id>" (not inside the
-// per-person "u/…" area) because the scheduler has to find everyone who wants a digest.
+// One record per person who turned the daily digest on, keyed by ClickUp user id, in the store_digests table (with
+// their devices in store_push_subs). The scheduler lists them all to find everyone who wants a digest.
 // It holds the person's ENCRYPTED ClickUp token: the scheduler runs while they are away, so it needs a way to read
 // their tasks. Turning the digest off deletes the record, and the token with it.
 export type PushSub = { endpoint: string; keys: { p256dh: string; auth: string }; label?: string; createdAt: string };
@@ -19,17 +21,28 @@ export type DigestRecord = Prefs & {
   createdAt: string;
 };
 
-const key = (userId: string) => `digest/${userId}`;
 const MAX_DEVICES = 5;
 
-export const getDigest = (userId: string) => kv().get<DigestRecord>(key(userId));
-export const saveRecord = (rec: DigestRecord) => kv().set(key(rec.userId), rec);
-export const deleteDigest = (userId: string) => kv().del(key(userId));
+export async function getDigest(userId: string): Promise<DigestRecord | null> {
+  await storeReady();
+  return getDigestRow(storeDb(), userId);
+}
+
+export async function saveRecord(rec: DigestRecord): Promise<void> {
+  await storeReady();
+  const d = storeDb();
+  tx(() => putDigestRow(d, rec), d);
+}
+
+export async function deleteDigest(userId: string): Promise<void> {
+  await storeReady();
+  const d = storeDb();
+  tx(() => deleteDigestRow(d, userId), d);
+}
 
 export async function listDigests(): Promise<DigestRecord[]> {
-  const ids = await kv().keys("digest/");
-  const all = await Promise.all(ids.map((k) => kv().get<DigestRecord>(k)));
-  return all.filter((r): r is DigestRecord => !!r);
+  await storeReady();
+  return listDigestRows(storeDb());
 }
 
 // A browser's subscription must look exactly like one before we store it or call out to it.
@@ -63,7 +76,7 @@ export async function saveDigest(input: SaveInput): Promise<DigestRecord> {
     lastSent: prev?.lastSent,
     createdAt: prev?.createdAt ?? new Date().toISOString(),
   };
-  await kv().set(key(input.userId), rec);
+  await saveRecord(rec);
   return rec;
 }
 

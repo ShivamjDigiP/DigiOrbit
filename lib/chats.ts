@@ -1,9 +1,10 @@
-import { kv } from "./kv";
-import { ns } from "./auth/context";
+import { authKey } from "./auth/context";
+import { tx } from "./db";
+import { storeDb, storeReady } from "../modules/store/db";
+import { capChats, deleteChatRow, getChatRow, listChatRows, putChatRow } from "../modules/store/chats";
 
-// Chat sessions, one record each (key "chats/<id>"). Where they live (Redis, files or memory) is decided in ./kv;
-// locally that is one JSON file per session under data/chats.
-const ID = /^[A-Za-z0-9-]{8,64}$/; // ids become storage keys / file names: never accept anything else
+// Chat sessions, one row each in the store_chats table (modules/store), kept per signed-in person (see authKey()).
+const ID = /^[A-Za-z0-9-]{8,64}$/; // only ever accept simple ids
 const MAX_SESSIONS = 100;
 
 export type ChatSession = {
@@ -18,27 +19,25 @@ export type ChatSession = {
 export type ChatMeta = Pick<ChatSession, "id" | "title" | "createdAt" | "updatedAt"> & { messages: number };
 
 export const validId = (id: unknown): id is string => typeof id === "string" && ID.test(id);
-const key = (id: string) => ns(`chats/${id}`); // each signed-in person has their own chats
 
 export async function getChat(id: string): Promise<ChatSession | null> {
   if (!validId(id)) return null;
   try {
-    return await kv().get<ChatSession>(key(id));
+    await storeReady();
+    return getChatRow(storeDb(), authKey(), id);
   } catch {
     return null;
   }
 }
 
+// Newest first.
 async function all(): Promise<ChatSession[]> {
-  let ids: string[] = [];
   try {
-    const base = ns("chats/");
-    ids = (await kv().keys(base)).map((k) => k.slice(base.length));
+    await storeReady();
+    return listChatRows(storeDb(), authKey());
   } catch {
     return [];
   }
-  const sessions = await Promise.all(ids.map((id) => getChat(id)));
-  return sessions.filter((s): s is ChatSession => !!s).sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
 }
 
 export async function listChats(): Promise<ChatMeta[]> {
@@ -70,16 +69,20 @@ export async function saveChat(input: Pick<ChatSession, "id" | "bubbles" | "hist
     history: input.history,
     outcomes: input.outcomes ?? {},
   };
-  await kv().set(key(input.id), session);
-
-  // Keep storage bounded: drop the oldest sessions beyond the cap.
-  const sessions = await all();
-  await Promise.all(sessions.slice(MAX_SESSIONS).map((s) => kv().del(key(s.id))));
+  await storeReady();
+  const d = storeDb();
+  const user = authKey();
+  tx(() => {
+    putChatRow(d, user, JSON.parse(JSON.stringify(session))); // drops undefined fields, as the JSON store did
+    capChats(d, user, MAX_SESSIONS); // keep storage bounded: drop the oldest sessions beyond the cap
+  }, d);
   return { id: session.id, title: session.title, createdAt: session.createdAt, updatedAt: now, messages: session.bubbles.length };
 }
 
 export async function deleteChat(id: string) {
-  if (validId(id)) await kv().del(key(id));
+  if (!validId(id)) return;
+  await storeReady();
+  deleteChatRow(storeDb(), authKey(), id);
 }
 
 const snip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t);

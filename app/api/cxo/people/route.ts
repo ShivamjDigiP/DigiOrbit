@@ -4,6 +4,11 @@ import { activeWorkspaceId } from "@/lib/platform/workspace";
 import { db } from "@/lib/db";
 import { persistFirstInteractions, unlinkedAccounts } from "@/lib/analytics/load";
 import { suggestPerson } from "@/lib/integrations/identity";
+import { currentCtx } from "@/modules/identity/scope";
+import { visiblePersonIds } from "@/modules/identity/policy";
+import { canManageOrg } from "@/modules/identity/access";
+import { currentManagers } from "@/modules/people/org";
+import { listRoleTemplates } from "@/modules/people/templates";
 
 // Everyone in the workspace (including people hidden from the team stats), the tool accounts linked to each, and the
 // accounts nobody is matched to yet, with a suggested owner where the name makes it likely.
@@ -22,10 +27,15 @@ async function people() {
     )
     .all(ws) as { id: string; provider: string; externalId: string; name: string | null; login: string | null; personId: string; commits: number; tasks: number }[];
 
-  const list = rows.map((p) => ({ ...p, active: !!p.active, accounts: accounts.filter((a) => a.personId === p.id) }));
-  const candidates = list.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name }));
-  const unlinked = unlinkedAccounts(ws).map((u) => ({ ...u, suggestion: suggestPerson({ login: u.externalId, name: u.name, externalId: u.externalId }, candidates) }));
-  return Response.json({ people: list, unlinked });
+  // only the people this login may see: themselves, their reporting chain, or everyone for HR / leadership / admins
+  const ctx = currentCtx();
+  const visible = visiblePersonIds(ctx);
+  const managers = currentManagers(ws);
+  const all = rows.map((p) => ({ ...p, active: !!p.active, managerId: managers.get(p.id) ?? null, accounts: accounts.filter((a) => a.personId === p.id) }));
+  const list = visible === "all" ? all : all.filter((p) => visible.has(p.id));
+  const candidates = all.filter((p) => p.active).map((p) => ({ id: p.id, name: p.name }));
+  const unlinked = canManageOrg(ctx) ? unlinkedAccounts(ws).map((u) => ({ ...u, suggestion: suggestPerson({ login: u.externalId, name: u.name, externalId: u.externalId }, candidates) })) : [];
+  return Response.json({ people: list, unlinked, templates: listRoleTemplates(ws).map((t) => ({ key: t.key, label: t.label })), canManage: canManageOrg(ctx), me: ctx.personId });
 }
 
 export const GET = withPlatform(people);

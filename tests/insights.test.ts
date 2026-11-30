@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { seedDataset } from "../lib/analytics/seed";
+import { seedDataset } from "./fixtures/seed";
 import { analyzeTeam } from "../lib/analytics/capability";
 import { buildInsightInput, generateInsight, parseInsightReply, ruleBasedInsight, ungroundedNumbers } from "../lib/analytics/insights";
 

@@ -1,11 +1,12 @@
 import { randomUUID } from "crypto";
 import type { AuditEntry } from "../store";
-import { kv } from "../kv";
-import { ns } from "../auth/context";
+import { authKey } from "../auth/context";
+import { storeDb, storeReady } from "../../modules/store/db";
+import { dropExpiredPending, PENDING_TTL_MS, putPending, takePending } from "../../modules/store/pending";
 
 // The approval gate. The LLM can only call propose(); nothing executes until
 // resolve(id, "approve") is called by the user-facing API,.
-// Pending proposals live in shared storage (not server memory) so approving works even when the
+// Pending proposals live in the store_pending table (not server memory) so approving works even when the
 // approve request lands on a different server instance than the one that created the proposal.
 export type Pending = {
   id: string;
@@ -16,12 +17,15 @@ export type Pending = {
   createdAt: number;
 };
 
-export const TTL_MS = 15 * 60_000;
-const key = (id: string) => ns(`pending/${id}`); // per person: nobody can approve someone else's proposal
+export const TTL_MS = PENDING_TTL_MS;
+// Rows are kept per person (authKey()): nobody can approve someone else's proposal.
 
 export async function propose(tool: string, args: unknown, summary: string, details?: string): Promise<Pending> {
   const p: Pending = { id: randomUUID(), tool, args, summary, details, createdAt: Date.now() };
-  await kv().set(key(p.id), p, Math.ceil(TTL_MS / 1000) + 60);
+  await storeReady();
+  const d = storeDb();
+  dropExpiredPending(d);
+  putPending(d, authKey(), p);
   return p;
 }
 
@@ -39,8 +43,9 @@ const SAFE_ID = /^[0-9a-f-]{36}$/i;
 
 export async function resolve(id: string, decision: "approve" | "reject", deps: Deps): Promise<Outcome> {
   if (!SAFE_ID.test(id)) return { ok: false, error: "Unknown or already handled action." };
-  // take() reads and deletes in one step: single use, so replaying the same id can never run it twice
-  const p = await kv().take<Pending>(key(id));
+  // read and delete in one step: single use, so replaying the same id can never run it twice
+  await storeReady();
+  const p: Pending | null = takePending(storeDb(), authKey(), id);
   if (!p) return { ok: false, error: "Unknown or already handled action." };
 
   if (decision === "reject") {

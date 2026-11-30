@@ -21,7 +21,7 @@ export type TaskItem = {
   doneAt?: number;
   dueAt?: number;
   deadline: Deadline | null;
-  counted: boolean; // false = part of a bulk import: listed, but left out of the rating
+  counted: boolean; // false = part of a bulk import: listed, but left out of the pace and on-time figures
   subtask: boolean; // the task tools count subtasks differently (ClickUp's board hides them by default), so this is shown
 };
 

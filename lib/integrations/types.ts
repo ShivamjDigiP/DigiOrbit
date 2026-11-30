@@ -3,6 +3,10 @@ import type { Priority, TaskStage } from "../analytics/types";
 // What every adapter produces. The sync engine and the analysis never see ClickUp/GitHub/Jira specifics.
 export type Provider = "clickup" | "github" | "jira";
 
+// Task trackers supply tasks; GitHub supplies code. A workspace may connect both ClickUp and Jira, and each project says which one its tasks come from.
+export const TRACKERS: readonly Provider[] = ["clickup", "jira"];
+export const isTracker = (p: Provider) => TRACKERS.includes(p);
+
 // A person as one tool knows them. The engine links hints from different tools to one developer.
 export type PersonHint = { provider: Provider; externalId: string; name?: string; email?: string; login?: string };
 
@@ -64,16 +68,28 @@ export type NormPr = {
   taskRef?: string;
 };
 
+// One submitted review on a pull request (GitHub). Linked to the reviewer's identity like commits are.
+export type NormReview = {
+  repo: string;
+  prNumber: number;
+  externalId: string; // GitHub's review id (falls back to pr + reviewer + time)
+  reviewer: PersonHint;
+  state: "approved" | "changes_requested" | "commented" | "dismissed";
+  submittedAt: number;
+};
+
 export type SyncBatch = {
   people: PersonHint[]; // the roster the tool knows (task tools list all members, even those with no tasks yet)
   tasks: NormTask[];
   commits: NormCommit[];
   prs: NormPr[];
+  reviews?: NormReview[]; // GitHub only
   notes: string[]; // anything the CXO should know: "start times unavailable", "repo X skipped", ...
+  partial: string[]; // why this read is INCOMPLETE (a page limit was hit, a repository could not be read). Non-empty = counts may be missing work
   repos?: string[]; // the repositories this integration covers (GitHub). Only trusted after a FULL sync, to drop data from repos no longer covered
 };
 
-export const emptyBatch = (): SyncBatch => ({ people: [], tasks: [], commits: [], prs: [], notes: [] });
+export const emptyBatch = (): SyncBatch => ({ people: [], tasks: [], commits: [], prs: [], reviews: [], notes: [], partial: [] });
 
 export type Check = { ok: true; account: string } | { ok: false; error: string };
 

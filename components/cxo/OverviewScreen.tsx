@@ -1,219 +1,300 @@
 "use client";
 
 import Link from "next/link";
-import { useState } from "react";
-import { Bars } from "@/components/Charts";
-import { ColumnChart, Kpi } from "@/components/MeCharts";
-import { api, useApi } from "./api";
+import { useMemo, useState } from "react";
 import { LEVEL_LABEL, ROLE_LABEL, type Level, type Role } from "@/lib/analytics/types";
-import { Avatar, Btn, dateText, Empty, ErrorBox, PageHeader, Periods, PERIODS, pctText, Section, Sparkline, TableSkeleton, type Note } from "./ui";
+import {
+  ago,
+  Avatar,
+  Banner,
+  Button,
+  Card,
+  ColumnChart,
+  dateText,
+  EmptyState,
+  ErrorBox,
+  fmt,
+  groupFacts,
+  Kpi,
+  KpiGrid,
+  PageHeader,
+  PeriodControl,
+  periodQuery,
+  periodText,
+  PersonRow,
+  pctText,
+  Select,
+  Skeleton,
+  Sparkline,
+  syncLabel,
+  Table,
+  NameCell,
+  Tile,
+  useMe,
+  usePeriod,
+  useSync,
+  type BannerItem,
+  type Column,
+  type Note,
+} from "@/components/ui";
+import { api, useApi } from "./api";
 
-type Card = {
+type CardRow = {
   person: { id: string; name: string; level: Level; role?: Role };
   usesCode: boolean;
   notes: Note[];
   completedDelta: number;
   weekly: number[];
-  history: { weeks: number; samples: number; confidence: string };
-  capacity14d: { low: number; likely: number; high: number } | null;
   metrics: { current: { completed: number; assigned: number; openNow: number; overdueOpen: number; onTimeRate: number | null; commits: number; mergeCommits: number; prsMerged: number; prsOpenNow: number }; previous: { completed: number } };
 };
+type Integration = { id: string; provider: string; label: string; status: string; lastSyncAt: number | null; lastError: string | null; partialNote: string | null };
 type Overview = {
   days: number;
   hasData: boolean;
   totals: { people: number; assigned: number; completed: number; completedPrev: number; openNow: number; overdueOpen: number; onTimeRate: number | null; commits: number; mergeCommits: number; prsMerged: number; prsOpenNow: number };
   pulse: { active7d: number; withOverdue: number; withOpenPrs: number };
   quality: { importedTasks: number; importDays: string[] };
-  cards: Card[];
+  cards: CardRow[];
   risks: { personId: string; name: string; kind: string; message: string }[];
   weekly: { weekStart: number; completed: number; commits: number }[];
-  integrations: { id: string; provider: string; label: string; status: string; lastSyncAt: number | null; lastError: string | null }[];
+  integrations: Integration[];
   unlinked: { id: string; externalId: string; commits: number; prs: number }[];
 };
 
-export function OverviewScreen() {
-  const [days, setDays] = useState(30);
-  const [role, setRole] = useState("");
-  const { data, error, loading, reload } = useApi<Overview>(`/api/cxo/overview?days=${days}${role ? `&role=${role}` : ""}`);
-  const [syncing, setSyncing] = useState(false);
-  const [syncError, setSyncError] = useState<string | null>(null);
+const WORTH_A_LOOK_MAX = 8;
 
-  async function syncNow() {
-    setSyncing(true);
-    setSyncError(null);
-    try {
-      const out = await api<{ results: ({ ok: boolean; error?: string; label: string })[] }>("/api/cxo/sync", { method: "POST", body: {} });
-      const bad = out.results.filter((r) => !r.ok);
-      if (bad.length) setSyncError(bad.map((b) => `${b.label}: ${b.error}`).join(" "));
-    } catch (e) {
-      setSyncError((e as Error).message);
-    } finally {
-      setSyncing(false);
-      void reload();
-    }
-  }
+// The combined data notes: failed or partial syncs, bulk-import exclusions, unmatched accounts. One banner, one action.
+export function overviewNotes(d: Pick<Overview, "integrations" | "quality" | "unlinked">): { items: BannerItem[]; action: { label: string; href: string } | null } {
+  const items: BannerItem[] = [];
+  const failing = d.integrations.filter((i) => i.status === "error");
+  const partial = d.integrations.filter((i) => i.status === "partial");
+  const unmatched = d.unlinked.filter((u) => u.commits + u.prs > 0).length;
+  for (const i of failing) items.push({ key: `fail:${i.id}`, tone: "critical", text: <><b className="font-medium">{i.label}</b> could not sync{i.lastError ? `: ${i.lastError}` : ""}</> });
+  for (const i of partial) items.push({ key: `partial:${i.id}`, tone: "attention", text: <><b className="font-medium">{i.label}</b> was only partly read, so counts may be incomplete{i.partialNote ? ` (${i.partialNote})` : ""}</> });
+  if (d.quality.importedTasks > 0) items.push({ key: "import", tone: "info", text: <><b className="font-medium">{fmt(d.quality.importedTasks)} tasks</b> from bulk data import{d.quality.importDays.length ? ` on ${d.quality.importDays.join(", ")}` : ""} left out of delivery numbers</> });
+  if (unmatched > 0) items.push({ key: "unmatched", tone: "attention", text: <><b className="font-medium">{unmatched} GitHub {unmatched === 1 ? "account" : "accounts"}</b> not matched to a person yet, so their commits are missing</> });
+  const action = failing.length || partial.length ? { label: "See Integrations", href: "/integrations" } : unmatched ? { label: "Match people", href: "/people" } : null;
+  return { items, action };
+}
+
+export function OverviewScreen() {
+  const { me, seesTeam, canManage } = useMe();
+  const blocked = !!me && !seesTeam;
+  const [period, setPeriod] = usePeriod();
+  const [role, setRole] = useState<Role | "">("");
+  const { data, error, loading, reload } = useApi<Overview>(blocked ? null : `/api/cxo/overview?${periodQuery(period)}${role ? `&role=${role}` : ""}`);
+  const sync = useSync(api, () => void reload());
+  const [showAll, setShowAll] = useState(false);
+
+  const worth = useMemo(() => groupFacts((data?.risks ?? []).map((r) => ({ personId: r.personId, name: r.name, text: r.message.startsWith(`${r.name}: `) ? r.message.slice(r.name.length + 2) : r.message }))), [data]);
 
   const header = (
     <PageHeader
       title="Team overview"
-      sub={role ? `${ROLE_LABEL[role as Role]}s only. The most active come first.` : "What the team has been doing. The most active come first."}
+      sub={role ? `${ROLE_LABEL[role]}s only. People are listed A to Z.` : "What the team has been doing. People are listed A to Z."}
       right={
-        <>
-          <select aria-label="Show people with this role" value={role} onChange={(e) => setRole(e.target.value)} className="chip !bg-transparent">
-            <option value="" className="bg-slate-900">Everyone</option>
-            {(Object.keys(ROLE_LABEL) as Role[]).map((r) => <option key={r} value={r} className="bg-slate-900">{ROLE_LABEL[r]}s</option>)}
-          </select>
-          <Periods value={days} options={PERIODS} onChange={setDays} />
-          <button onClick={syncNow} disabled={syncing || !data?.integrations.length} className={Btn.ghost}>{syncing ? "Syncing…" : "Sync now"}</button>
-        </>
+        blocked ? undefined : (
+          <>
+            <Select
+              label="Show people with this role"
+              value={role}
+              onChange={setRole}
+              options={[{ value: "" as const, label: "Everyone" }, ...(Object.keys(ROLE_LABEL) as Role[]).map((r) => ({ value: r, label: `${ROLE_LABEL[r]}s` }))]}
+            />
+            <PeriodControl value={period} onChange={setPeriod} />
+            {canManage && !!data?.integrations.length && (
+              <Button variant="ghost" icon="refresh" loading={sync.busy} onClick={() => void sync.start("/api/cxo/sync")}>
+                {syncLabel(sync.busy, sync.progress)}
+              </Button>
+            )}
+          </>
+        )
       }
     />
   );
 
+  if (blocked) {
+    return (
+      <>
+        {header}
+        <EmptyState
+          variant="no-access"
+          body="Team pages are for managers, HR and leadership. Your own page shows exactly what your manager sees."
+          action={me?.personId ? { label: "Open my page", href: `/people/${me.personId}` } : null}
+        />
+      </>
+    );
+  }
   if (error && !data) return <>{header}<ErrorBox message={error} onRetry={reload} /></>;
-  if (!data) return <>{header}<TableSkeleton rows={6} /></>;
+  if (!data) return <>{header}<div className="space-y-6"><Skeleton variant="kpi" rows={6} /><Skeleton variant="card" /></div></>;
   if (!data.integrations.length) {
     return (
       <>
         {header}
-        <Empty title="Connect your tools to see your team" action={{ href: "/cxo/integrations", label: "Connect ClickUp, GitHub or Jira" }}>
-          Connect once and this page fills in with tasks, commits and pull requests for every developer. You will not have to connect again.
-        </Empty>
+        <EmptyState
+          variant="not-connected"
+          title="Connect your tools to see your team"
+          body={canManage ? "Connect ClickUp, GitHub or Jira once and this page fills in with tasks, commits and pull requests. You will not have to connect again." : "Ask your admin to connect ClickUp, GitHub or Jira. This page fills in once they do."}
+          action={canManage ? { label: "Go to Integrations", href: "/integrations" } : null}
+        />
       </>
     );
   }
 
   const t = data.totals;
-  const delta = t.completed - t.completedPrev;
+  const when = periodText(period);
   const lastSync = Math.max(0, ...data.integrations.map((i) => i.lastSyncAt ?? 0));
-  const failing = data.integrations.filter((i) => i.status === "error");
+  const notes = overviewNotes(data);
+  const syncFailures = (sync.progress?.outcomes ?? []).filter((o) => !o.ok);
+  const peopleWithPrs = data.cards.filter((c) => c.metrics.current.prsMerged > 0).length;
+  const unmatched = data.unlinked.filter((u) => u.commits + u.prs > 0).length;
+
+  const columns: Column<CardRow>[] = [
+    {
+      key: "name",
+      header: "Name",
+      mobile: "title",
+      sortValue: (c) => c.person.name,
+      cell: (c) => <NameCell href={`/people/${c.person.id}`} name={c.person.name} sub={`${c.person.role ? ROLE_LABEL[c.person.role] : "No role set"} · ${LEVEL_LABEL[c.person.level]}`} avatar={<Avatar name={c.person.name} id={c.person.id} size={32} />} />,
+    },
+    {
+      key: "notes",
+      header: "What is going on",
+      mobile: "subtitle",
+      cell: (c) => {
+        const list = c.notes.filter((n) => n.tone === "attention").slice(0, 2);
+        return list.length ? <span className="block max-w-[320px] text-small text-fg-muted">{list.map((n) => <span key={n.key} className="block">{n.text}</span>)}</span> : <span className="text-small text-fg-muted">–</span>;
+      },
+    },
+    { key: "done", header: "Finished", numeric: true, cell: (c) => fmt(c.metrics.current.completed) },
+    { key: "ontime", header: "On time", numeric: true, cell: (c) => pctText(c.metrics.current.onTimeRate) },
+    { key: "commits", header: "Commits", numeric: true, cell: (c) => fmt(c.metrics.current.commits) },
+    { key: "prs", header: "PRs merged", numeric: true, cell: (c) => fmt(c.metrics.current.prsMerged) },
+    { key: "weeks", header: "12 weeks", mobile: "hidden", hideBelow: "md", cell: (c) => <Sparkline values={c.weekly} color="var(--accent)" label={`${c.person.name}, weekly activity over 12 weeks`} /> },
+  ];
 
   return (
     <>
       {header}
-
-      <div className="mb-5 space-y-2" aria-live="polite">
-        {syncError && <ErrorBox message={syncError} />}
-        {failing.map((i) => <ErrorBox key={i.id} message={`${i.label} could not sync: ${i.lastError}`} />)}
-        {data.quality.importedTasks > 0 && (
-          <p className="rounded-xl bg-[rgb(var(--tint)/0.05)] px-4 py-2.5 text-xs text-[var(--muted)]">
-            <b className="text-[var(--fg)]">{data.quality.importedTasks} tasks left out:</b> they were created or closed in bulk on {data.quality.importDays.join(", ")} (a data import), so they say nothing about real delivery.
-          </p>
+      <div className="space-y-6" aria-busy={loading || undefined}>
+        {(sync.error || syncFailures.length > 0) && (
+          <ErrorBox message={sync.error ?? `Some tools could not sync: ${syncFailures.map((f) => data.integrations.find((i) => i.id === f.integrationId)?.label ?? "a tool").join(", ")}. ${syncFailures[0]?.error ?? ""}`} />
         )}
-        {data.unlinked.some((u) => u.commits + u.prs > 0) && (
-          <p className="rounded-xl bg-[color-mix(in_srgb,var(--amber)_12%,transparent)] px-4 py-2.5 text-xs">
-            Some GitHub accounts are not matched to a developer yet, so their commits are missing from the numbers.{" "}
-            <Link href="/cxo/people" className="underline underline-offset-2">Match them in People</Link>
-          </p>
+        {!sync.busy && sync.progress && sync.progress.total > 0 && syncFailures.length === 0 && !sync.error && (
+          <p role="status" className="text-small text-fg-muted">Sync finished. The numbers below are up to date.</p>
         )}
-      </div>
+        <Banner items={notes.items} action={notes.action} dismissKey="overview" />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-6">
-        <Kpi label="Tasks completed" value={t.completed} accent="var(--teal)" sub={days === 0 ? "in all" : `vs ${t.completedPrev} the period before`} badge={days === 0 || delta === 0 ? null : { text: `${delta > 0 ? "+" : ""}${delta}`, good: delta > 0 }} />
-        <Kpi label="Finished on time" value={t.onTimeRate === null ? null : Math.round(t.onTimeRate * 100)} suffix="%" accent="var(--violet)" sub="of tasks that had a due date" />
-        <Kpi label="Open tasks" value={t.openNow} accent="var(--amber)" sub={`${t.overdueOpen} overdue`} />
-        <Kpi label="Commits" value={t.commits} accent="var(--fg)" sub={t.mergeCommits ? `${t.mergeCommits} only merge branches` : undefined} hint="Commits on GitHub in this period, from developers matched on the People screen. Merge commits are not counted unless the GitHub integration says so." />
-        <Kpi label="PRs merged" value={t.prsMerged} accent="var(--fg)" sub={`${data.cards.filter((c) => c.metrics.current.prsMerged > 0).length} people`} />
-        <Kpi label="PRs open now" value={t.prsOpenNow} accent="var(--amber)" sub="waiting to be merged" hint="Pull requests that are open on GitHub right now." />
-      </div>
+        <KpiGrid count={6}>
+          <Kpi
+            label="Tasks finished"
+            metric="tasksFinished"
+            value={t.completed}
+            period={when}
+            visual={{ kind: "spark", values: data.weekly.map((w) => w.completed) }}
+            sub={period === null ? "in all" : undefined}
+            delta={period === null ? null : { now: t.completed, before: t.completedPrev, unit: "tasks" }}
+          />
+          <Kpi
+            label="Finished on time"
+            metric="onTime"
+            format="percent"
+            value={t.onTimeRate === null ? null : Math.round(t.onTimeRate * 100)}
+            period={when}
+            visual={t.onTimeRate === null ? null : { kind: "ring", ratio: t.onTimeRate }}
+            sub={t.onTimeRate === null ? "No due dates in this period" : "of tasks that had a due date"}
+          />
+          <Kpi
+            label="Open now"
+            metric="openNow"
+            value={t.openNow}
+            period="right now"
+            pill={t.overdueOpen > 0 ? { text: `${fmt(t.overdueOpen)} overdue`, tone: "attention" } : null}
+            sub={t.overdueOpen > 0 ? undefined : "none past due"}
+          />
+          <Kpi
+            label="Commits"
+            metric="commits"
+            value={t.commits}
+            period={when}
+            visual={{ kind: "spark", values: data.weekly.map((w) => w.commits) }}
+            sub={t.mergeCommits ? `${fmt(t.mergeCommits)} only merge branches` : undefined}
+            howCounted={{
+              counts: "Commits on GitHub in this period by people matched on the People screen.",
+              leavesOut: "Merge commits, unless the GitHub integration says to count them, and commits from accounts not matched to a person.",
+              source: "GitHub, from the repositories chosen under Integrations.",
+            }}
+          />
+          <Kpi label="PRs merged" metric="prsMerged" value={t.prsMerged} period={when} sub={`by ${peopleWithPrs} ${peopleWithPrs === 1 ? "person" : "people"}`} />
+          <Kpi
+            label="PRs open now"
+            metric="prsOpen"
+            value={t.prsOpenNow}
+            period="right now"
+            sub="waiting to be merged"
+            howCounted={{ counts: "Pull requests that are open on GitHub right now.", leavesOut: "Drafts closed without merging, and release merges between long-lived branches.", source: "GitHub, from the repositories chosen under Integrations." }}
+          />
+        </KpiGrid>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-2">
-          <Section title="What is going on" hint="right now">
-            <dl className="grid grid-cols-2 gap-3">
-              {([
-                ["Active this week", data.pulse.active7d, `of ${t.people} people finished a task or committed`],
-                ["With overdue tasks", data.pulse.withOverdue, "have open tasks past their due date"],
-                ["With open pull requests", data.pulse.withOpenPrs, "have code waiting to be merged"],
-              ] as const).map(([k, v, sub]) => (
-                <div key={k} className="rounded-xl bg-[rgb(var(--tint)/0.05)] p-3">
-                  <dt className="text-[10px] uppercase tracking-widest text-[var(--muted)]">{k}</dt>
-                  <dd className="mt-1 text-2xl font-light tabular-nums">{v}</dd>
-                  <p className="mt-0.5 text-[11px] text-[var(--muted)]">{sub}</p>
-                </div>
-              ))}
-            </dl>
-          </Section>
-          <Section title="Worth a look" hint={`${data.risks.length}`}>
-            {data.risks.length === 0 ? (
-              <p className="text-sm text-[var(--muted)]">Nothing is standing out right now.</p>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card title="What is going on" hint="right now">
+            <div className="grid grid-cols-2 gap-3">
+              <Tile label="Active this week" value={data.pulse.active7d} sub={`of ${t.people} people finished a task or committed`} />
+              <Tile label="With overdue tasks" value={data.pulse.withOverdue} sub="have open tasks past their due date" />
+              <Tile label="With open PRs" value={data.pulse.withOpenPrs} sub="have code waiting to be merged" />
+              {canManage ? (
+                <Tile label="Not matched" value={unmatched} sub={unmatched === 1 ? "GitHub account without a person" : "GitHub accounts without a person"} href="/people" />
+              ) : (
+                <Tile label="People" value={t.people} sub="you can see, A to Z" />
+              )}
+            </div>
+          </Card>
+          <Card title="Worth a look" hint={worth.length ? String(worth.length) : undefined}>
+            {worth.length === 0 ? (
+              <p className="text-body text-fg-muted">Nothing is standing out right now.</p>
             ) : (
-              <ul className="space-y-2.5 text-sm">
-                {data.risks.slice(0, 8).map((r, i) => (
-                  <li key={i} className="flex gap-2.5">
-                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full" style={{ background: "var(--amber)" }} aria-hidden />
-                    <Link href={`/cxo/people/${r.personId}`} className="hover:underline">{r.message}</Link>
-                  </li>
-                ))}
-              </ul>
+              <>
+                <ul className="space-y-3">
+                  {(showAll ? worth : worth.slice(0, WORTH_A_LOOK_MAX)).map((p) => (
+                    <PersonRow key={p.personId} person={p} href={`/people/${p.personId}`} />
+                  ))}
+                </ul>
+                {worth.length > WORTH_A_LOOK_MAX && (
+                  <Button variant="link" className="mt-4" onClick={() => setShowAll((v) => !v)}>
+                    {showAll ? "Show fewer" : `Show all (${worth.length})`}
+                  </Button>
+                )}
+              </>
             )}
-          </Section>
-      </div>
+          </Card>
+        </div>
 
-      <div className="mt-5 grid gap-5 lg:grid-cols-3">
-        <Section title="Tasks completed per week" hint="last 12 weeks">
-          <ColumnChart data={data.weekly.map((w) => ({ label: dateText(w.weekStart), value: w.completed }))} color="var(--teal)" />
-        </Section>
-        <Section title="Commits per week" hint="last 12 weeks">
-          <ColumnChart data={data.weekly.map((w) => ({ label: dateText(w.weekStart), value: w.commits }))} color="var(--violet)" />
-        </Section>
-        <Section title="Capacity, next 2 weeks" hint="tasks, most likely">
-          {data.cards.some((c) => c.capacity14d) ? (
-            <Bars data={data.cards.filter((c) => c.capacity14d).sort((a, b) => b.capacity14d!.likely - a.capacity14d!.likely).slice(0, 7).map((c) => ({ label: c.person.name.split(" ")[0], value: Math.round(c.capacity14d!.likely) }))} />
-          ) : (
-            <p className="text-sm text-[var(--muted)]">Needs a few weeks of history.</p>
-          )}
-        </Section>
-      </div>
+        <div className="grid gap-4 lg:grid-cols-2">
+          <Card title="Tasks finished per week" hint="last 12 weeks · team total">
+            <ColumnChart label="Tasks finished per week" unit="tasks" data={data.weekly.map((w) => ({ label: dateText(w.weekStart), value: w.completed }))} color="var(--teal)" />
+          </Card>
+          <Card title="Commits per week" hint="last 12 weeks · team total">
+            <ColumnChart label="Commits per week" unit="commits" data={data.weekly.map((w) => ({ label: dateText(w.weekStart), value: w.commits }))} color="var(--accent)" />
+          </Card>
+        </div>
 
-      <div className="mt-5">
-    <Section title="People" hint={`${t.people}`}>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[720px] text-sm">
-          <thead className="text-left text-[10px] uppercase tracking-widest text-[var(--muted)]">
-            <tr>
-              <th className="pb-2 font-normal">Developer</th>
-              <th className="pb-2 font-normal">What is going on</th>
-              <th className="pb-2 text-right font-normal">Done</th>
-              <th className="pb-2 text-right font-normal">On time</th>
-              <th className="pb-2 text-right font-normal">Commits</th>
-              <th className="pb-2 text-right font-normal">PRs</th>
-              <th className="pb-2 pl-4 font-normal">12 weeks</th>
-            </tr>
-          </thead>
-          <tbody>
-            {data.cards.map((c) => (
-              <tr key={c.person.id} className="border-t border-[var(--glass-border)] align-middle">
-                <td className="py-2.5 pr-3">
-                  <Link href={`/cxo/people/${c.person.id}`} className="group flex items-center gap-3">
-                    <Avatar name={c.person.name} size={30} />
-                    <span className="min-w-0">
-                      <span className="block truncate group-hover:underline">{c.person.name}</span>
-                      <span className="block text-[11px] text-[var(--muted)]">{c.person.role ? ROLE_LABEL[c.person.role] : "No role set"} · {LEVEL_LABEL[c.person.level]}</span>
-                    </span>
-                  </Link>
-                </td>
-                <td className="max-w-[320px] py-2.5 pr-3 text-xs text-[var(--muted)]">
-                  {c.notes.filter((n) => n.tone === "attention").slice(0, 2).map((n) => <span key={n.key} className="block">{n.text}</span>)}
-                </td>
-                <td className="py-2.5 text-right tabular-nums">
-                  {c.metrics.current.completed}
-                  {c.completedDelta !== 0 && <span className="ml-1 text-[10px]" style={{ color: c.completedDelta > 0 ? "var(--teal)" : "var(--coral)" }}>{c.completedDelta > 0 ? "▲" : "▼"}{Math.abs(c.completedDelta)}</span>}
-                </td>
-                <td className="py-2.5 text-right tabular-nums">{pctText(c.metrics.current.onTimeRate)}</td>
-                <td className="py-2.5 text-right tabular-nums">{c.metrics.current.commits}</td>
-                <td className="py-2.5 text-right tabular-nums">{c.metrics.current.prsMerged}</td>
-                <td className="py-2.5 pl-4"><Sparkline values={c.weekly} color="var(--violet)" /></td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Section>
-      </div>
+        <Card title="People" hint={`${t.people} · A to Z`} padding="none">
+          <Table
+            caption="People, A to Z"
+            columns={columns}
+            rows={data.cards}
+            rowKey={(c) => c.person.id}
+            rowsArePeople
+            minWidth={760}
+            empty={<div className="px-5 pb-5"><EmptyState variant="no-matches" body="Nobody with this role is in the people you can see." action={role ? { label: "Clear filters", onClick: () => setRole("") } : null} /></div>}
+          />
+        </Card>
 
-      <p className="mt-6 text-xs text-[var(--muted)]">
-        {loading ? "Refreshing…" : `Data synced ${lastSync ? new Date(lastSync).toLocaleString() : "never"}.`} Manage sources under <Link href="/cxo/integrations" className="underline underline-offset-2">Integrations</Link>.
-      </p>
+        <p className="text-small text-fg-muted">
+          {loading ? "Refreshing…" : `Synced ${ago(lastSync || null)}`} · Manage sources in{" "}
+          <Link href="/integrations" className="ui-focus rounded-[var(--radius-xs)] text-accent underline-offset-2 hover:underline">Integrations</Link>
+        </p>
+      </div>
     </>
   );
 }

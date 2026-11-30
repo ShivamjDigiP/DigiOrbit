@@ -1,27 +1,22 @@
-import { ALL_DAYS, DAY, WEEK, periodLabel, type Dataset, type Level, type Person } from "./types";
+import { ALL_DAYS, DAY, WEEK, periodLabel, type Dataset, type Person } from "./types";
 import { personMetrics, weeklyThroughput, type PersonMetrics } from "./metrics";
-import { clamp, hashSeed, mulberry32, percentile, round } from "./stats";
+import { hashSeed, mulberry32, percentile, round } from "./stats";
 
 // The "capability model": a transparent statistical baseline per person, not a trained black box.
-//  - What a person delivers is learned from THEIR OWN weekly history.
-//  - While they have little history, the CXO-set experience level is the prior; the more completed work
-//    they have, the more the baseline is their own numbers (weight = completed tasks in 90 days / 20).
+//  - What a person delivers is learned ONLY from their own weekly history. Their designation (junior / mid / senior) is
+//    never used to guess a pace: that would judge people by title instead of by what they did.
+//  - With too little history (fewer than 5 finished tasks in the last 12 weeks) there is no forecast at all: the screens
+//    and the assistant say "not enough history" rather than invent one.
 //  - Forecasts resample that weekly history (Monte Carlo), so the answer is a range with a confidence, not one date.
-export const LEVEL_PRIOR: Record<Level, { perWeek: number; cycleDays: number }> = {
-  junior: { perWeek: 2, cycleDays: 5 },
-  mid: { perWeek: 3, cycleDays: 3.5 },
-  senior: { perWeek: 4, cycleDays: 2.5 },
-};
+const MIN_SAMPLES = 5;
 
 export type Confidence = "none" | "low" | "medium" | "high";
 
 export type CapabilityProfile = {
   weeksOfHistory: number; // calendar weeks since they joined (capped at 12): 20 tasks in 2 weeks is not a track record
   samples: number; // completed tasks in the last 90 days
-  weight: number; // 0..1 how much the baseline is the person's own data rather than the level prior
-  confidence: Confidence;
+  confidence: Confidence; // "none" means too little history to forecast
   observedPerWeek: number;
-  expectedPerWeek: number;
   weekly: number[]; // completed per week over the last 12 weeks (only weeks since they joined), oldest first
 };
 
@@ -32,29 +27,23 @@ export function capabilityProfile(ds: Dataset, person: Person, now: number): Cap
   const weekly = all.slice(12 - present);
   const samples = weekly.reduce((a, b) => a + b, 0);
   const observedPerWeek = samples / present;
-  const weight = clamp(samples / 20);
-  const prior = LEVEL_PRIOR[person.level].perWeek;
-  const bySamples: Confidence = samples < 5 ? "none" : samples < 10 ? "low" : samples < 20 ? "medium" : "high";
+  const bySamples: Confidence = samples < MIN_SAMPLES ? "none" : samples < 10 ? "low" : samples < 20 ? "medium" : "high";
   // calendar cap: under 4 weeks of history is at most "low", under 8 weeks at most "medium"
   const cap: Confidence = present < 4 ? "low" : present < 8 ? "medium" : "high";
   const order: Confidence[] = ["none", "low", "medium", "high"];
   return {
     weeksOfHistory: present,
     samples,
-    weight,
     confidence: order[Math.min(order.indexOf(bySamples), order.indexOf(cap))],
     observedPerWeek: round(observedPerWeek, 2),
-    expectedPerWeek: round(weight * observedPerWeek + (1 - weight) * prior, 2),
     weekly,
   };
 }
 
 const MAX_WEEKS = 104;
 
-function drawWeek(profile: CapabilityProfile, prior: number, rand: () => number) {
-  if (rand() < profile.weight && profile.weekly.length) return profile.weekly[Math.floor(rand() * profile.weekly.length)];
-  return prior * (0.7 + 0.6 * rand()); // thin history: the level prior with some natural variation
-}
+// one week drawn from the person's own history
+const drawWeek = (profile: CapabilityProfile, rand: () => number) => profile.weekly[Math.floor(rand() * profile.weekly.length)];
 
 export type Forecast = {
   tasks: number;
@@ -67,17 +56,18 @@ export type Forecast = {
 };
 
 // "These N tasks: when are they done?" Uses the person's own weekly throughput; same input always gives the same answer.
+// null when there is nothing to forecast (no tasks) or too little history to forecast from.
 export function forecastCompletion(ds: Dataset, person: Person, tasks: number, now: number, sims = 2000): Forecast | null {
   if (tasks <= 0) return null;
   const profile = capabilityProfile(ds, person, now);
-  const prior = LEVEL_PRIOR[person.level].perWeek;
+  if (profile.confidence === "none") return null;
   const rand = mulberry32(hashSeed(`${person.id}:${tasks}:${Math.floor(now / DAY)}`));
   const results: number[] = [];
   for (let s = 0; s < sims; s++) {
     let done = 0;
     let weeks = 0;
     while (done < tasks && weeks < MAX_WEEKS) {
-      const w = Math.max(0, drawWeek(profile, prior, rand));
+      const w = Math.max(0, drawWeek(profile, rand));
       if (done + w >= tasks) {
         weeks += w > 0 ? (tasks - done) / w : 1;
         done = tasks;
@@ -102,14 +92,15 @@ export function forecastCompletion(ds: Dataset, person: Person, tasks: number, n
 }
 
 // "How much can they take on over the next N days?" Range of tasks completed, from the same resampling.
+// null when there is too little history to say.
 export function capacityOver(ds: Dataset, person: Person, days: number, now: number, sims = 2000) {
   const profile = capabilityProfile(ds, person, now);
-  const prior = LEVEL_PRIOR[person.level].perWeek;
+  if (profile.confidence === "none") return null;
   const rand = mulberry32(hashSeed(`cap:${person.id}:${days}:${Math.floor(now / DAY)}`));
   const out: number[] = [];
   for (let s = 0; s < sims; s++) {
     let total = 0;
-    for (let left = days / 7; left > 0; left -= 1) total += Math.max(0, drawWeek(profile, prior, rand)) * Math.min(1, left);
+    for (let left = days / 7; left > 0; left -= 1) total += Math.max(0, drawWeek(profile, rand)) * Math.min(1, left);
     out.push(total);
   }
   return { days, low: round(percentile(out, 0.2)!), likely: round(percentile(out, 0.5)!), high: round(percentile(out, 0.8)!), confidence: profile.confidence };

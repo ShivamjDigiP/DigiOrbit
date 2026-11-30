@@ -158,7 +158,7 @@ export const tools: Tool[] = [
     name: "get_my_stats",
     kind: "read",
     description:
-      "The current user's own work stats, computed from ClickUp: projects they are in, backlog vs in-progress vs done, tasks completed in the last N days (vs the period before), impact points, on-time rate, median cycle time, streak, tracked hours, and insights. Use for questions about 'me', 'my work', 'my impact', 'my backlog'.",
+      "The current user's own work stats, computed from ClickUp: projects they are in, backlog vs in-progress vs done, tasks completed in the last N days (vs the period before), priority mix, on-time rate, median cycle time, tracked hours, and insights. Use for questions about 'me', 'my work', 'my impact', 'my backlog'.",
     parameters: {
       type: "object",
       properties: { days: { type: "number", description: "Period in days: 7, 30 or 90 (default 30)" } },

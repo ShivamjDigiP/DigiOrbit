@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { seedDataset } from "../lib/analytics/seed";
+import { seedDataset } from "./fixtures/seed";
 import { personMetrics, periodMetrics } from "../lib/analytics/metrics";
 import { analyzeTeam, capabilityProfile, capacityOver, forecastCompletion } from "../lib/analytics/capability";
 import { DAY, type Dataset } from "../lib/analytics/types";
@@ -22,7 +22,7 @@ describe("metrics", () => {
     };
     const m = periodMetrics(tiny, "a", NOW - 30 * DAY, NOW);
     expect(m.completed).toBe(2);
-    expect(m.completedPoints).toBe(5); // urgent 4 + low 1
+    expect(m).not.toHaveProperty("completedPoints"); // no priority-weighted "points": work is counted, never scored
     expect(m.onTimeRate).toBe(0.5);
     expect(m.reworkRate).toBe(0.5);
     expect(m.cycleDaysMedian).toBe(4); // median of 2 and 6 days
@@ -37,11 +37,21 @@ describe("metrics", () => {
 });
 
 describe("capability", () => {
-  it("weights a new joiner's prior heavily and their own history lightly", () => {
-    const eli = capabilityProfile(ds, by("p-eli"), NOW);
-    const aria = capabilityProfile(ds, by("p-aria"), NOW);
-    expect(eli.weight).toBeLessThan(aria.weight);
-    expect(aria.confidence).toBe("high");
+  it("forecasts come only from a person's own history: their designation never changes the answer", () => {
+    expect(capabilityProfile(ds, by("p-aria"), NOW).confidence).toBe("high");
+    const asJunior = { ...ds, people: ds.people.map((p) => (p.id === "p-ben" ? { ...p, level: "junior" as const } : p)) };
+    const asSenior = { ...ds, people: ds.people.map((p) => (p.id === "p-ben" ? { ...p, level: "senior" as const } : p)) };
+    const ben = (d: typeof ds) => d.people.find((p) => p.id === "p-ben")!;
+    expect(forecastCompletion(asJunior, ben(asJunior), 10, NOW)).toEqual(forecastCompletion(asSenior, ben(asSenior), 10, NOW));
+    expect(capacityOver(asJunior, ben(asJunior), 14, NOW)).toEqual(capacityOver(asSenior, ben(asSenior), 14, NOW));
+  });
+
+  it("with too little history there is no forecast at all, rather than a guess", () => {
+    const newcomer = { id: "p-new", name: "New Joiner", level: "senior" as const, startDate: NOW - 7 * DAY };
+    const withNew = { ...ds, people: [...ds.people, newcomer] };
+    expect(capabilityProfile(withNew, newcomer, NOW).confidence).toBe("none");
+    expect(forecastCompletion(withNew, newcomer, 5, NOW)).toBeNull();
+    expect(capacityOver(withNew, newcomer, 14, NOW)).toBeNull();
   });
 
   it("forecast percentiles are ordered and the same input gives the same answer", () => {
@@ -53,11 +63,12 @@ describe("capability", () => {
     expect(f1.p50).toBeGreaterThan(NOW);
   });
 
-  it("a stronger developer finishes the same work sooner and has more capacity", () => {
-    const strong = forecastCompletion(ds, by("p-aria"), 20, NOW)!;
-    const weak = forecastCompletion(ds, by("p-chen"), 20, NOW)!;
-    expect(strong.p50).toBeLessThan(weak.p50);
-    expect(capacityOver(ds, by("p-aria"), 14, NOW).likely).toBeGreaterThan(capacityOver(ds, by("p-chen"), 14, NOW).likely);
+  it("a person who has been finishing more per week gets an earlier date and a larger 2-week range", () => {
+    // checks the arithmetic follows each person's own weekly history (not a comparison shown anywhere in the product)
+    const faster = forecastCompletion(ds, by("p-aria"), 20, NOW)!;
+    const slower = forecastCompletion(ds, by("p-chen"), 20, NOW)!;
+    expect(faster.p50).toBeLessThan(slower.p50);
+    expect(capacityOver(ds, by("p-aria"), 14, NOW)!.likely).toBeGreaterThan(capacityOver(ds, by("p-chen"), 14, NOW)!.likely);
   });
 
   it("more tasks never finish sooner", () => {

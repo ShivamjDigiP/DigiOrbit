@@ -5,6 +5,15 @@ const nextConfig: NextConfig = {
   /* config options here */
   allowedDevOrigins: ["*.trycloudflare.com"],
   cacheComponents: true,
+  // The platform pages used to live under /cxo. Old bookmarks, e-mails and push links keep working.
+  async redirects() {
+    return [
+      { source: "/cxo", destination: "/overview", permanent: false },
+      { source: "/cxo/chat", destination: "/ask", permanent: false },
+      { source: "/cxo/login", destination: "/login", permanent: false },
+      { source: "/cxo/:path*", destination: "/:path*", permanent: false },
+    ];
+  },
   partialPrefetching: true,
   turbopack: {
     rules: {

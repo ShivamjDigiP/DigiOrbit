@@ -13,7 +13,7 @@ const DAY = 86_400_000;
 export const FIRST_SYNC_DAYS = 120; // enough for the 90-day view plus the period before it
 const OVERLAP = 2 * DAY; // re-read a little before the last sync so a late edit is never missed
 
-export type SyncResult = { ok: true; counts: Record<string, number>; notes: string[] } | { ok: false; error: string };
+export type SyncResult = { ok: true; counts: Record<string, number>; notes: string[]; partial: string[] } | { ok: false; error: string };
 
 // After a FULL sync: remember which repositories this integration covers and drop commits and pull requests from repositories
 // that no integration in the workspace covers any more. Returns how many rows were removed.
@@ -26,16 +26,17 @@ export function pruneUncoveredRepos(workspaceId: string, integrationId: string, 
     const covered = "SELECT repo FROM integration_repos WHERE workspace_id = ?";
     const c = d.prepare(`DELETE FROM commits WHERE workspace_id = ? AND repo NOT IN (${covered})`).run(workspaceId, workspaceId).changes;
     const p = d.prepare(`DELETE FROM pull_requests WHERE workspace_id = ? AND repo NOT IN (${covered})`).run(workspaceId, workspaceId).changes;
+    d.prepare(`DELETE FROM pr_reviews WHERE workspace_id = ? AND repo NOT IN (${covered})`).run(workspaceId, workspaceId);
     return Number(c) + Number(p);
   });
 }
 
 // Saves a batch in ONE transaction: it lands completely or not at all. Re-running the same batch changes nothing
 // (rows are keyed by the tool's own ids), which is what makes syncing safe to repeat.
-export function saveBatch(workspaceId: string, batch: SyncBatch, now: number) {
+export function saveBatch(workspaceId: string, batch: Omit<SyncBatch, "partial"> & { partial?: string[] }, now: number) {
   return tx(() => {
     const d = db();
-    const ids = linkIdentities(workspaceId, [...batch.people, ...batch.tasks.map((t) => t.assignee), ...batch.commits.map((c) => c.author).filter((a) => !!a), ...batch.prs.map((p) => p.author).filter((a) => !!a)] as any, now);
+    const ids = linkIdentities(workspaceId, [...batch.people, ...batch.tasks.map((t) => t.assignee), ...batch.commits.map((c) => c.author).filter((a) => !!a), ...batch.prs.map((p) => p.author).filter((a) => !!a), ...(batch.reviews ?? []).map((r) => r.reviewer)] as any, now);
 
     const upTask = d.prepare(
       `INSERT INTO tasks (id, workspace_id, source, external_id, identity_id, project, title, priority, stage, created_at, started_at, done_at, due_at, reopened, url, updated_at, status, parent)
@@ -84,8 +85,14 @@ export function saveBatch(workspaceId: string, batch: SyncBatch, now: number) {
         p.state, p.baseBranch, p.headBranch, p.labels.join(","), p.filesChanged ?? null, p.commitCount, p.reviewRounds, p.approvals, p.reviewed ? 1 : 0, p.changelogItems,
       );
 
+    const upReview = d.prepare(
+      `INSERT INTO pr_reviews (workspace_id, review_id, repo, pr_number, identity_id, state, submitted_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(workspace_id, review_id) DO UPDATE SET identity_id=excluded.identity_id, state=excluded.state, submitted_at=excluded.submitted_at`,
+    );
+    for (const r of batch.reviews ?? []) upReview.run(workspaceId, r.externalId, r.repo, r.prNumber, ids.get(hintKey(r.reviewer))!, r.state, r.submittedAt);
+
     backfillStartDates(workspaceId);
-    return { people: ids.size, tasks: batch.tasks.length, commits: batch.commits.length, prs: batch.prs.length };
+    return { people: ids.size, tasks: batch.tasks.length, commits: batch.commits.length, prs: batch.prs.length, ...(batch.reviews?.length ? { reviews: batch.reviews.length } : {}) };
   });
 }
 
@@ -99,7 +106,10 @@ export async function syncIntegration(workspaceId: string, integrationId: string
   }
   if (!integ) return { ok: false, error: "Integration not found" };
   const now = opts.now ?? Date.now();
-  const since = integ.lastSyncAt && !opts.full ? integ.lastSyncAt - OVERLAP : now - FIRST_SYNC_DAYS * DAY;
+  // A GitHub integration synced before reviews were read goes back over the first-sync window once, to fill them in.
+  const reviewsFrom = integ.provider === "github" ? ((db().prepare("SELECT reviews_from FROM integrations WHERE id = ?").get(integrationId) as { reviews_from: number | null } | undefined)?.reviews_from ?? null) : null;
+  const backfillReviews = integ.provider === "github" && reviewsFrom === null;
+  const since = integ.lastSyncAt && !opts.full && !backfillReviews ? integ.lastSyncAt - OVERLAP : now - FIRST_SYNC_DAYS * DAY;
   const runId = randomUUID();
   db().prepare("INSERT INTO sync_runs (id, workspace_id, integration_id, started_at, status) VALUES (?, ?, ?, ?, 'running')").run(runId, workspaceId, integrationId, now);
 
@@ -111,9 +121,13 @@ export async function syncIntegration(workspaceId: string, integrationId: string
       const removed = pruneUncoveredRepos(workspaceId, integrationId, batch.repos);
       if (removed) batch.notes.push(`Removed ${removed} commits and pull requests from repositories that are no longer connected.`);
     }
-    db().prepare("UPDATE sync_runs SET finished_at = ?, status = 'ok', counts_json = ? WHERE id = ?").run(Date.now(), JSON.stringify({ ...counts, notes: batch.notes }), runId);
-    db().prepare("UPDATE integrations SET status = 'ok', last_sync_at = ?, last_error = NULL WHERE id = ?").run(now, integrationId);
-    return { ok: true, counts, notes: batch.notes };
+    // a read that stopped early is "partial": the data is saved, but the screens warn that counts may be incomplete
+    const status = batch.partial.length ? "partial" : "ok";
+    const partialNote = batch.partial.length ? batch.partial.slice(0, 5).join(" ") + (batch.partial.length > 5 ? ` (+${batch.partial.length - 5} more)` : "") : null;
+    db().prepare("UPDATE sync_runs SET finished_at = ?, status = ?, counts_json = ? WHERE id = ?").run(Date.now(), status, JSON.stringify({ ...counts, notes: batch.notes, partial: batch.partial }), runId);
+    db().prepare("UPDATE integrations SET status = ?, last_sync_at = ?, last_error = NULL, partial_note = ? WHERE id = ?").run(status, now, partialNote, integrationId);
+    if (integ.provider === "github" && batch.reviews) db().prepare("UPDATE integrations SET reviews_from = MIN(COALESCE(reviews_from, ?), ?) WHERE id = ?").run(since, since, integrationId);
+    return { ok: true, counts, notes: batch.notes, partial: batch.partial };
   } catch (e) {
     const error = (e as Error).message;
     db().prepare("UPDATE sync_runs SET finished_at = ?, status = 'error', error = ? WHERE id = ?").run(Date.now(), error, runId);

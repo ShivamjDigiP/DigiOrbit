@@ -1,4 +1,5 @@
 import { connection } from "next/server";
+import { assertCanViewPerson } from "@/modules/identity/policy";
 import { withPlatform } from "@/lib/platform/guard";
 import { requirePlatform } from "@/lib/platform/context";
 import { activeWorkspaceId } from "@/lib/platform/workspace";
@@ -10,7 +11,7 @@ import { analyzeTeam } from "@/lib/analytics/capability";
 import { buildInsightInput, generateInsight, type Insight, type InsightCache } from "@/lib/analytics/insights";
 import { personWork } from "@/lib/analytics/personWork";
 import { listProjectDefs } from "@/lib/platform/projects";
-import { ALL_DAYS } from "@/lib/analytics/types";
+import { periodParam } from "@/lib/platform/params";
 
 export const maxDuration = 60;
 
@@ -23,12 +24,13 @@ async function insight(req: Request, { params }: { params: Promise<{ id: string 
   const gate = await limit(`cxo-insight/${me.userId}`, 40, 3600);
   if (!gate.ok) return Response.json({ error: "Too many summaries requested. Try again in a while." }, { status: 429 });
 
-  const raw = Number(new URL(req.url).searchParams.get("days"));
-  const days = raw === 0 ? ALL_DAYS : raw === 7 || raw === 30 ? raw : 90;
   const now = Date.now();
-  const ds = loadDataset(ws);
+  const period = periodParam(req, now);
+  const days = period.scoreDays;
   const { id } = await params;
-  const found = analyzeTeam(ds, now, days).find((c) => c.person.id === id);
+  assertCanViewPerson(me, id); // self, their manager chain, HR, leadership
+  const ds = loadDataset(ws);
+  const found = analyzeTeam(ds, period.now, days).find((c) => c.person.id === id);
   if (!found) return Response.json({ error: "Person not found" }, { status: 404 });
 
   const cache: InsightCache = {
@@ -40,7 +42,7 @@ async function insight(req: Request, { params }: { params: Promise<{ id: string 
       db().prepare("INSERT OR REPLACE INTO ai_insights (hash, workspace_id, person_id, output_json, created_at) VALUES (?, ?, ?, ?, ?)").run(hash, ws, id, JSON.stringify(value), Date.now());
     },
   };
-  const w = personWork(ds, id, listProjectDefs(ws), now, days).tasks;
+  const w = personWork(ds, id, listProjectDefs(ws), period.now, period.days).tasks;
   const input = buildInsightInput(found, ds.people.length, now, { finished: w.finished, fromImport: w.notCounted, open: w.open });
   const result = await generateInsight(input, { local: isLocalRequest(req), cache });
   return Response.json(result);

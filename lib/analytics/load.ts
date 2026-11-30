@@ -2,7 +2,7 @@ import { db } from "../db";
 import { changelogItems, classifyCommit, classifyPr, scopeOf } from "./changes";
 import { mergeCommitsShown } from "../integrations/mergePolicy";
 import { cleanDataset } from "./clean";
-import type { CommitRec, Dataset, Level, Priority, PrRec, Role, TaskStage } from "./types";
+import type { CommitRec, Dataset, Level, Priority, PrRec, ReviewRec, Role, TaskStage } from "./types";
 
 const LONG_LIVED = /^(main|master|develop|development|dev|staging|stage|production|prod|release.*|uat|qa|pre-?(develop|prod|production|release|staging).*)$/i;
 
@@ -71,7 +71,7 @@ export function loadDataset(workspaceId: string): Dataset {
     d
       .prepare(
         `SELECT p.repo, p.number, p.title, p.state, p.base_branch, p.head_branch, p.labels, p.opened_at, p.first_review_at, p.merged_at, p.files_changed,
-                p.commit_count, p.review_rounds, p.approvals, p.reviewed, p.changelog_items, i.person_id
+                p.commit_count, p.review_rounds, p.approvals, p.reviewed, p.changelog_items, p.task_ref, i.person_id
          FROM pull_requests p JOIN identities i ON i.id = p.identity_id WHERE p.workspace_id = ? AND i.person_id IS NOT NULL`,
       )
       .all(workspaceId) as any[]
@@ -94,13 +94,41 @@ export function loadDataset(workspaceId: string): Dataset {
     approvals: p.approvals ?? 0,
     reviewed: !!p.reviewed,
     promotion: promotion(p.repo, p.head_branch),
+    taskRef: (p.task_ref as string | null) ?? undefined,
   }));
 
-  const ds = cleanDataset({ people, tasks, commits, prs });
+  // reviews by matched people; the pull request they were on may belong to anyone (matched or not)
+  const reviews: ReviewRec[] = (
+    d
+      .prepare(
+        `SELECT r.repo, r.pr_number, r.state, r.submitted_at, r.identity_id AS reviewer_identity, ri.person_id AS reviewer,
+                p.identity_id AS author_identity, ai.person_id AS author, ai.external_id AS author_login, p.opened_at, p.title
+         FROM pr_reviews r JOIN identities ri ON ri.id = r.identity_id
+         LEFT JOIN pull_requests p ON p.workspace_id = r.workspace_id AND p.repo = r.repo AND p.number = r.pr_number
+         LEFT JOIN identities ai ON ai.id = p.identity_id
+         WHERE r.workspace_id = ? AND ri.person_id IS NOT NULL`,
+      )
+      .all(workspaceId) as any[]
+  ).map((r) => ({
+    personId: r.reviewer as string,
+    repo: r.repo as string,
+    prNumber: r.pr_number as number,
+    state: r.state as ReviewRec["state"],
+    submittedAt: r.submitted_at as number,
+    ownPr: (!!r.author_identity && r.author_identity === r.reviewer_identity) || (!!r.author && r.author === r.reviewer),
+    prAuthorId: ((r.author ?? (r.author_login ? `github:${r.author_login}` : null)) as string | null) ?? undefined,
+    prOpenedAt: (r.opened_at as number | null) ?? undefined,
+    prTitle: (r.title as string | null) ?? undefined,
+  }));
+
+  const ds = cleanDataset({ people, tasks, commits, prs, reviews });
   // A person's start is their first interaction: the earliest task given to them or commit / pull request of theirs. Tasks
   // created in a bulk import say nothing about when anyone started, so they are not used.
   const first = firstInteractions(ds);
-  return { ...ds, people: ds.people.map((p) => ({ ...p, startDate: first.get(p.id) ?? p.startDate })) };
+  // reviews are known only once every GitHub integration has read them; counted from the latest of their starts
+  const gh = d.prepare("SELECT COUNT(*) AS n, SUM(reviews_from IS NULL) AS missing, MAX(reviews_from) AS since FROM integrations WHERE workspace_id = ? AND provider = 'github'").get(workspaceId) as { n: number; missing: number | null; since: number | null };
+  const reviewsSince = gh.n === 0 ? undefined : gh.missing ? null : gh.since;
+  return { ...ds, reviewsSince, people: ds.people.map((p) => ({ ...p, startDate: first.get(p.id) ?? p.startDate })) };
 }
 
 export function firstInteractions(ds: Dataset): Map<string, number> {

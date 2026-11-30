@@ -117,7 +117,7 @@ export const jiraAdapter: Adapter<JiraConfig> = {
       next = res.nextPageToken;
       if (!next) break;
     }
-    if (next) batch.notes.push("Jira: stopped after 3000 issues; narrow the projects to read the rest.");
+    if (next) batch.partial.push("Jira: stopped after 3000 issues; narrow the projects to read the rest.");
     batch.people = [...people.values()];
     return batch;
   },

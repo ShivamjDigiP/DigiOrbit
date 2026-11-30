@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { analyzeTeam } from "../lib/analytics/capability";
-import { seedDataset } from "../lib/analytics/seed";
+import { seedDataset } from "./fixtures/seed";
 
 const NOW = Date.UTC(2026, 9, 26, 12);
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });

@@ -1,4 +1,4 @@
-import { DAY, WEEK, type Dataset, type Priority, type TaskRec } from "./types";
+import { DAY, WEEK, type Dataset, type TaskRec } from "./types";
 import { median, percentile, round } from "./stats";
 import type { ChangeKind, Scope } from "./changes";
 
@@ -6,7 +6,6 @@ export const emptyKinds = (): Record<ChangeKind, number> => ({ feature: 0, fix: 
 export const emptySizes = (): Record<Scope, number> => ({ small: 0, medium: 0, large: 0, bulk: 0 });
 
 // Every number the CXO sees comes from here: plain arithmetic over normalized records, no AI.
-export const PRIORITY_WEIGHT: Record<Priority, number> = { urgent: 4, high: 3, normal: 2, low: 1 };
 const ON_TIME_GRACE = DAY; // finishing within a day of the due date still counts as on time
 
 export type PeriodMetrics = {
@@ -15,7 +14,6 @@ export type PeriodMetrics = {
   assigned: number; // tasks that landed on the person in the period
   importedDone: number; // tasks closed in the period by a bulk import: counted in the task lists, not in the numbers below
   completed: number;
-  completedPoints: number; // priority-weighted, so finishing urgent work counts for more than trivial work
   openNow: number;
   overdueOpen: number;
   completionRate: number | null; // completed / (completed + still open that were assigned in the period)
@@ -88,7 +86,6 @@ export function periodMetrics(ds: Dataset, personId: string, from: number, to: n
     assigned: assigned.length,
     importedDone,
     completed: done.length,
-    completedPoints: done.reduce((n, t) => n + PRIORITY_WEIGHT[t.priority], 0),
     openNow: openAtEnd.length,
     overdueOpen: openAtEnd.filter((t) => t.dueAt !== undefined && t.dueAt < to).length,
     completionRate: done.length + stillOpenFromPeriod ? round(done.length / (done.length + stillOpenFromPeriod), 2) : null,

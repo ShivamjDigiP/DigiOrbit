@@ -56,7 +56,7 @@ export function repoActivity(ds: Dataset, now: number, days: number) {
     .map(([repo, r]) => ({
       repo,
       ...r.total,
-      contributors: [...r.people.entries()].map(([personId, work]) => ({ personId, name: names.get(personId) ?? "Unknown", work })).sort((a, b) => b.work.commits - a.work.commits),
+      contributors: [...r.people.entries()].map(([personId, work]) => ({ personId, name: names.get(personId) ?? "Unknown", work })).sort((a, b) => a.name.localeCompare(b.name)), // people A to Z, never by amount
     }))
     .sort((a, b) => b.commits - a.commits);
 }
@@ -70,7 +70,6 @@ export type PersonInProject = {
   name: string;
   work: Work;
   kinds: Partial<Record<ChangeKind, number>>; // what their commits were: features, fixes, ...
-  shareOfCommits: number; // 0..1 of the project's commits
   tasksDone: number;
   tasksOpen: number;
   byList: Record<string, ListWork>; // keyed "source::list name"
@@ -107,7 +106,7 @@ export function projectReport(ds: Dataset, project: ProjectDef, now: number, day
   const mergeHours = new Map<string, number[]>();
   const person = (id: string) => {
     let p = people.get(id);
-    if (!p) people.set(id, (p = { personId: id, name: names.get(id) ?? "Unknown", work: zero(), kinds: {}, shareOfCommits: 0, tasksDone: 0, tasksOpen: 0, byList: {}, byLayer: {}, byPart: {}, byRepo: [], prQuality: { reviewed: 0, firstPass: 0, medianHoursToMerge: null } }));
+    if (!p) people.set(id, (p = { personId: id, name: names.get(id) ?? "Unknown", work: zero(), kinds: {}, tasksDone: 0, tasksOpen: 0, byList: {}, byLayer: {}, byPart: {}, byRepo: [], prQuality: { reviewed: 0, firstPass: 0, medianHoursToMerge: null } }));
     return p;
   };
   const repoWork = new Map<string, { work: Work; people: Set<string> }>();
@@ -217,7 +216,6 @@ export function projectReport(ds: Dataset, project: ProjectDef, now: number, day
 
   const total = zero();
   for (const p of people.values()) add(total, p.work);
-  for (const p of people.values()) p.shareOfCommits = total.commits ? p.work.commits / total.commits : 0;
 
   const toBreakdown = (m: Map<string, { work: Work; people: Set<string>; repos: Set<string> }>): Breakdown[] =>
     [...m.entries()].map(([key, e]) => ({ key, repos: [...e.repos].sort(), work: e.work, contributors: e.people.size })).sort((a, b) => b.work.commits - a.work.commits);
@@ -233,7 +231,7 @@ export function projectReport(ds: Dataset, project: ProjectDef, now: number, day
     lists: listRows,
     statuses: [...statusCounts.values()].sort((a, b) => STAGES.indexOf(a.stage) - STAGES.indexOf(b.stage) || b.count - a.count),
     sources: [...new Set(listRows.map((l) => l.source))].sort(),
-    people: [...people.values()].sort((a, b) => b.work.commits + b.work.prsMerged * 3 + b.tasksDone - (a.work.commits + a.work.prsMerged * 3 + a.tasksDone)),
+    people: [...people.values()].sort((a, b) => a.name.localeCompare(b.name)), // people A to Z, never by amount
     weekly: [...weeks.entries()].sort((a, b) => a[0] - b[0]).map(([weekStart, w]) => ({ weekStart, ...w })),
   };
 }

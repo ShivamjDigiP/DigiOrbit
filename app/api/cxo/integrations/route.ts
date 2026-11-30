@@ -43,5 +43,5 @@ async function add(req: Request) {
   return Response.json({ id, account: check.account }, { status: 201 });
 }
 
-export const GET = withPlatform(list);
+export const GET = withPlatform(list, { team: true });
 export const POST = withPlatform(add, { write: true });

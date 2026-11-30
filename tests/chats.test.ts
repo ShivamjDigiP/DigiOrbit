@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterAll, vi } from "vitest";
-import { mkdtempSync, rmSync, readdirSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { compactHistory } from "../lib/llm/compact";
@@ -11,8 +11,12 @@ afterAll(() => {
   rmSync(tmp, { recursive: true, force: true });
 });
 
+// Chats live in SQLite now: each test gets a fresh in-memory store (KV_BACKEND=memory).
 async function load() {
   vi.resetModules();
+  process.env.KV_BACKEND = "memory";
+  (globalThis as { __storeMemDb?: { close(): void } }).__storeMemDb?.close();
+  delete (globalThis as { __storeMemDb?: unknown }).__storeMemDb;
   process.chdir(tmp);
   rmSync(path.join(tmp, "data"), { recursive: true, force: true });
   return import("../lib/chats");
@@ -55,7 +59,7 @@ describe("chat store", () => {
     expect(await c.getChat(ID1)).toBeNull();
     await expect(c.saveChat({ ...chat("../../etc/passwd", "q", "a") })).rejects.toThrow(/Invalid/);
     expect(await c.getChat("../settings")).toBeNull();
-    expect(readdirSync(path.join(tmp, "data")).includes("settings.json")).toBe(false);
+    expect(existsSync(path.join(tmp, "data", "settings.json"))).toBe(false);
   });
 
   it("builds a memory digest from other sessions only", async () => {

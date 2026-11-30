@@ -9,7 +9,10 @@
     "lint": "eslint",
     "typecheck": "next typegen && tsc --noEmit",
     "test": "vitest run",
-    "check": "npm run typecheck && npm run lint && npm test"
+    "check": "npm run typecheck && npm run lint && npm test",
+    "test:baseline": "vitest run tests/characterization.test.ts",
+    "baseline:freeze": "node tests/characterization/baseline.mjs freeze",
+    "baseline:accept": "node tests/characterization/baseline.mjs accept"
   },
   "dependencies": {
     "@react-three/drei": "^10.7.9",

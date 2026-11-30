@@ -17,6 +17,11 @@ export function ProjectEditor({ initial, repos, lists, onSaved, onCancel }: { in
   const [picked, setPicked] = useState<Record<string, { layer: string; part: string }>>(() => Object.fromEntries(initial.repos.map((r) => [r.repo, { layer: r.layer, part: r.part ?? "" }])));
   const [pickedLists, setPickedLists] = useState<Set<string>>(new Set(initial.taskLists));
   const [filter, setFilter] = useState("");
+  // Both ClickUp and Jira may be connected; the CXO picks which tool's lists to choose from. Starts on the tool the project already uses.
+  const tools = useMemo(() => [...new Set(lists.map((l) => l.source))].sort(), [lists]);
+  const [tool, setTool] = useState(() => lists.find((l) => initial.taskLists.includes(l.name))?.source ?? tools[0] ?? "");
+  const toolName = (s: string) => (s === "jira" ? "Jira" : s === "clickup" ? "ClickUp" : s);
+  const sameName = useMemo(() => new Set(lists.filter((l) => lists.some((o) => o.source !== l.source && o.name.toLowerCase() === l.name.toLowerCase())).map((l) => l.name.toLowerCase())), [lists]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -109,8 +114,17 @@ export function ProjectEditor({ initial, repos, lists, onSaved, onCancel }: { in
         <div className="lg:col-span-2">
           <h3 className="mb-2 text-[11px] uppercase tracking-widest text-[var(--muted)]">Task lists ({pickedLists.size} chosen)</h3>
           {lists.length === 0 && <p className="text-sm text-[var(--muted)]">No task lists yet. Connect ClickUp or Jira first.</p>}
+          {tools.length > 1 && (
+            <div className="mb-2 flex flex-wrap gap-1.5" role="tablist" aria-label="Task tool">
+              {tools.map((t) => (
+                <button key={t} role="tab" aria-selected={tool === t} onClick={() => setTool(t)} className={`rounded-full px-3 py-1 text-xs ${tool === t ? "bg-[rgb(var(--tint)/0.16)]" : "bg-[rgb(var(--tint)/0.04)] text-[var(--muted)]"}`}>
+                  {toolName(t)}
+                </button>
+              ))}
+            </div>
+          )}
           <ul className="max-h-80 space-y-1.5 overflow-y-auto pr-1">
-            {lists.map((l) => {
+            {lists.filter((l) => tools.length < 2 || l.source === tool).map((l) => {
               const elsewhere = l.projects.filter((p) => p !== initial.name);
               return (
                 <li key={`${l.source}:${l.name}`} className="rounded-xl bg-[rgb(var(--tint)/0.04)] px-3 py-2">
@@ -120,6 +134,7 @@ export function ProjectEditor({ initial, repos, lists, onSaved, onCancel }: { in
                     <span className="shrink-0 text-[11px] text-[var(--muted)]">{l.tasks} tasks · {l.source}</span>
                   </label>
                   {elsewhere.length > 0 && <p className="ml-7 mt-0.5 text-[11px] text-[var(--amber)]">also in {elsewhere.join(", ")}</p>}
+                  {sameName.has(l.name.toLowerCase()) && <p className="ml-7 mt-0.5 text-[11px] text-[var(--amber)]">the other tool has a list with this exact name; a project matches lists by name, so both would be counted</p>}
                 </li>
               );
             })}

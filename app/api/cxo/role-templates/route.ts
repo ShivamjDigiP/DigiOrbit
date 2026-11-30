@@ -30,9 +30,11 @@ const Body = z
     description: z.string().trim().max(300).nullable().optional(),
     signals: z.array(z.enum(SIGNAL_KEYS)).max(SIGNAL_KEYS.length).refine(unique, "Each signal once").optional(),
     sections: z.array(z.enum(SECTION_KEYS)).min(1).max(SECTION_KEYS.length).refine(unique, "Each section once").optional(),
+    // this template's own names for signals; "" or null puts the default name back
+    signalLabels: z.partialRecord(z.enum(SIGNAL_KEYS), z.string().trim().max(60).nullable()).optional(),
   })
   .strict()
-  .refine((b) => b.label !== undefined || b.description !== undefined || b.signals !== undefined || b.sections !== undefined);
+  .refine((b) => b.label !== undefined || b.description !== undefined || b.signals !== undefined || b.sections !== undefined || b.signalLabels !== undefined);
 
 // Change one template: its label, description, which signals it shows and the order of the person page sections.
 async function update(req: Request) {
@@ -45,10 +47,13 @@ async function update(req: Request) {
   const before = listRoleTemplates(ctx.workspaceId).find((t) => t.key === key);
   const template = updateRoleTemplate(ctx.workspaceId, key, patch);
   if (!before || !template) return Response.json({ error: "No such role template." }, { status: 404 });
-  const changed = Object.fromEntries(Object.keys(patch).map((k) => [k, { from: before[k as keyof typeof patch], to: template[k as keyof typeof patch] }]));
+  const changed: Record<string, unknown> = Object.fromEntries(Object.keys(patch).map((k) => [k, { from: before[k as keyof typeof patch], to: template[k as keyof typeof patch] }]));
+  // signals switched on or off, in plain words for the audit log
+  if (patch.signals) changed.signalsSwitched = { on: patch.signals.filter((s) => !before.signals.includes(s)), off: before.signals.filter((s) => !patch.signals!.includes(s)) };
   audit(ctx.workspaceId, ctx.userId, "role_template.update", { kind: "role_template", id: template.id }, { key, changed });
   return Response.json({ template });
 }
 
 export const GET = withPlatform(list);
 export const PUT = withPlatform(update, { write: true });
+export const PATCH = withPlatform(update, { write: true }); // same partial update as PUT

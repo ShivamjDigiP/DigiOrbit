@@ -161,13 +161,20 @@ describe("period in the URL", () => {
 });
 
 describe("rail", () => {
-  it("plain employees see only their own page and My work", () => {
-    expect(navItems({ access: ["employee"], personId: "p1" }).map((i) => i.label)).toEqual(["My page", "My work"]);
+  it("plain employees see their own page, Recognition, Kudos and My work", () => {
+    expect(navItems({ access: ["employee"], personId: "p1" }).map((i) => i.label)).toEqual(["My page", "Recognition", "Kudos", "My work"]);
   });
   it("managers see team screens but not Admin", () => {
     const labels = navItems({ access: ["employee", "manager"], personId: "p1" }).map((i) => i.label);
     expect(labels).toContain("Overview");
     expect(labels).not.toContain("Admin");
+  });
+  it("HR shows only for HR, leadership and org admins", () => {
+    const hr = (access: string[]) => navItems({ access: access as never, personId: "p1" }).some((i) => i.href === "/hr");
+    expect(hr(["employee", "manager"])).toBe(false);
+    expect(hr(["employee", "hr"])).toBe(true);
+    expect(hr(["employee", "leadership"])).toBe(true);
+    expect(hr(["employee", "org_admin"])).toBe(true);
   });
   it("org admins and leadership also see Admin", () => {
     expect(navItems({ access: ["employee", "org_admin"], personId: null }).map((i) => i.label)).toContain("Admin");
@@ -179,7 +186,7 @@ describe("rail", () => {
     expect(items.filter((i) => isActive(i, "/overview")).map((i) => i.label)).toEqual(["Overview"]);
     const { primary, more } = bottomNavSplit(items);
     expect(primary).toHaveLength(4);
-    expect(more.map((i) => i.label)).toEqual(["Repositories", "Integrations", "My work", "Admin"]);
+    expect(more.map((i) => i.label)).toEqual(["Repositories", "Recognition", "Kudos", "Nominations", "HR", "Integrations", "My work", "Admin"]);
   });
   it("every rail link and the org menu's links open a page that exists", () => {
     // every page route in app/, with (group) folders dropped and [param] folders matching any one segment

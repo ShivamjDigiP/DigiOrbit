@@ -1,6 +1,8 @@
 import type { IconName } from "./Icon";
 import { canManageOrgClient, isOrgAdminClient, seesTeamClient, type Me } from "./shell";
 
+export const seesHrClient = (me: Pick<Me, "access"> | null) => !!me && me.access.some((a) => a === "hr" || a === "leadership" || a === "org_admin");
+
 export type NavItem = { href: string; label: string; icon: IconName; exact?: boolean; ai?: boolean; group?: "admin" };
 
 // Rail items in order. Plain employees see only their own page (team screens answer 403 for them);
@@ -10,13 +12,22 @@ export function navItems(me: Pick<Me, "access" | "personId"> | null): NavItem[] 
   const mine: NavItem[] = me?.personId ? [{ href: `/people/${me.personId}`, label: "My page", icon: "person", exact: true }] : [];
   // My work: your own ClickUp tasks, check-ins, GitHub and AI chat (the personal assistant), for everyone.
   const work: NavItem = { href: "/me", label: "My work", icon: "tasks" };
-  if (me && !seesTeamClient(me)) return [...mine, work];
+  // Recognition and Kudos are for everyone: log your wins, send and read kudos.
+  const everyone: NavItem[] = [
+    { href: "/recognition", label: "Recognition", icon: "done" },
+    { href: "/kudos", label: "Kudos", icon: "bell" },
+  ];
+  if (me && !seesTeamClient(me)) return [...mine, ...everyone, work];
   const team: NavItem[] = [
     { href: "/overview", label: "Overview", icon: "overview", exact: true },
     { href: "/projects", label: "Projects", icon: "projects" },
     { href: "/repos", label: "Repositories", icon: "repos" },
     { href: "/people", label: "People", icon: "people" },
     { href: "/ask", label: "Ask AI", icon: "sparkle", ai: true },
+    ...everyone,
+    { href: "/nominations", label: "Nominations", icon: "target" },
+    // HR: coverage, the stale queue, reviewer spread and the appraisal export (HR, leadership and org admins only)
+    ...(seesHrClient(me) ? ([{ href: "/hr", label: "HR", icon: "calendar" }] as NavItem[]) : []),
     { href: "/integrations", label: "Integrations", icon: "integrations" },
   ];
   const admin: NavItem[] = canManageOrgClient(me) ? [{ href: isOrgAdminClient(me) ? "/admin" : "/admin/roles", label: "Admin", icon: "admin", group: "admin" }] : [];

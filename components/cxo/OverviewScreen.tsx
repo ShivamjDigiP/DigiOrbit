@@ -39,6 +39,7 @@ import {
   type Note,
 } from "@/components/ui";
 import { api, useApi } from "./api";
+import { ManagerHomeBlock } from "@/components/recognition/HomeBlocks";
 
 type CardRow = {
   person: { id: string; name: string; level: Level; role?: Role };
@@ -184,6 +185,7 @@ export function OverviewScreen() {
   return (
     <>
       {header}
+      <ManagerHomeBlock />
       <div className="space-y-6" aria-busy={loading || undefined}>
         {(sync.error || syncFailures.length > 0) && (
           <ErrorBox message={sync.error ?? `Some tools could not sync: ${syncFailures.map((f) => data.integrations.find((i) => i.id === f.integrationId)?.label ?? "a tool").join(", ")}. ${syncFailures[0]?.error ?? ""}`} />

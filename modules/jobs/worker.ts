@@ -1,6 +1,10 @@
 import { reportError } from "@/lib/observability";
 import { recoverExpired, runOne } from "./index";
 import { scheduleDueSyncs } from "./sync";
+import { scheduleRecognition } from "@/modules/recognition/run"; // importing it also registers the nightly "recognition.detect" job
+import { registerDigestJobs, scheduleDigestJobs } from "@/modules/digests";
+
+registerDigestJobs();
 
 // The in-process worker: every few seconds it runs due jobs one at a time; every few minutes it queues scheduled syncs.
 // Started once from instrumentation.ts (never during the build or in tests).
@@ -18,6 +22,8 @@ export async function tick(w: { busy: boolean; lastSchedule: number }, opts: { s
     if (now - w.lastSchedule >= opts.scheduleEveryMs) {
       w.lastSchedule = now;
       scheduleDueSyncs(now);
+      scheduleRecognition(now);
+      scheduleDigestJobs(now);
     }
     for (let n = 0; n < (opts.maxJobs ?? 20); n++) if (!(await runOne())) break;
   } catch (e) {

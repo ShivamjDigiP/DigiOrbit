@@ -66,6 +66,7 @@ export function AppHeader({
         },
         { kind: "divider" },
         ...(me.personId ? ([{ kind: "link", label: "My page", href: `/people/${me.personId}`, icon: "person" }] as MenuItem[]) : []),
+        { kind: "link", label: "Privacy", href: "/privacy", icon: "info" },
         { kind: "action", label: leaving ? "Signing out…" : "Sign out", onSelect: onSignOut, icon: "logout", disabled: leaving },
       ]
     : [];

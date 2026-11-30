@@ -11,6 +11,8 @@ import { isOrgAdminClient, useMe } from "@/components/ui/shell";
 export const ADMIN_TABS = [
   { href: "/admin", label: "Members & invites", exact: true },
   { href: "/admin/roles", label: "Roles" },
+  { href: "/admin/templates", label: "Templates" },
+  { href: "/admin/ai", label: "AI usage" },
   { href: "/admin/audit", label: "Audit log" },
   { href: "/admin/org", label: "Org settings" },
 ] as const;

@@ -9,6 +9,9 @@ import type { DevSignals, PrLink } from "@/modules/signals/dev";
 import { api, useApi } from "./api";
 import { PersonCode } from "./PersonCode";
 import { PersonTasks } from "./PersonTasks";
+import { PersonFactsBlock } from "./PersonFacts";
+import { PersonRecognition } from "@/components/recognition/PersonRecognition";
+import { MyHomeBlock } from "@/components/recognition/HomeBlocks";
 import { MyPageLink, useMyPersonId } from "./PeopleScreen";
 import { PeriodPicker, periodQuery, periodText, type Period } from "./PeriodPicker";
 import { LEVEL_LABEL, ROLE_LABEL, type Level, type Role } from "@/lib/analytics/types";
@@ -51,8 +54,8 @@ const WORKING_ON_IT = [
   "Double-checking every figure against the data…",
 ];
 
-// Without a role template the page keeps its usual order. "recognition" has no data source yet, so it is skipped.
-const DEFAULT_SECTIONS = ["summary", "activity", "tasks", "code", "projects"];
+// Without a role template the page keeps its usual order. "facts" (the role template's numbers, each with its evidence) follows the summary.
+const DEFAULT_SECTIONS = ["summary", "facts", "activity", "tasks", "code", "projects", "recognition"];
 
 export function PersonScreen() {
   const { id } = useParams<{ id: string }>();
@@ -113,7 +116,7 @@ export function PersonScreen() {
   const layerParts = Object.entries(breakdown.layers).map(([key, w]) => ({ key, value: w.commits }));
   const range = period ? periodText(period) : "everything on record";
   // the role template decides which sections show and in what order; "summary" always leads with the stat cards
-  const order = template ? ["summary", ...template.sections.filter((s) => s !== "summary")] : DEFAULT_SECTIONS;
+  const order = template ? ["summary", "facts", ...template.sections.filter((s) => s !== "summary")] : DEFAULT_SECTIONS;
   const showCode = template ? template.sections.includes("code") : true;
 
   const sections: Record<string, ReactNode> = {
@@ -180,6 +183,8 @@ export function PersonScreen() {
         </Section>
       </>
     ),
+    facts: <PersonFactsBlock personId={id} query={periodQuery(period)} now={now} />,
+    recognition: <PersonRecognition personId={id} />,
     activity: (
       <Section title="Activity" hint="commits + tasks finished, last 12 weeks">
         <Heatmap days={heat} />
@@ -229,6 +234,7 @@ export function PersonScreen() {
   return (
     <>
       {header}
+      {myId === id && <MyHomeBlock />}
       {order.map((key, i) => sections[key] ? <div key={key} className={i === 0 ? "" : "mt-5"}>{sections[key]}</div> : null)}
       {loading && <p className="mt-4 text-xs text-[var(--muted)]">Refreshing…</p>}
     </>
